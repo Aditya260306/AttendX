@@ -1,4 +1,6 @@
 require('dotenv').config();
+// All dates (today, month ends, punch days) are India dates, whatever the host's clock zone is.
+process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 const express = require('express');
 const cors = require('cors');
 const setupRoutes = require('./routes');
@@ -15,8 +17,13 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // CORS
+// Allowed: the web app (FRONTEND_URL, comma-separated for several) and the Windows desktop app (app://attendx).
+const allowedOrigins = new Set([
+  ...(process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
+  'app://attendx',
+]);
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: (origin, cb) => cb(null, !origin || allowedOrigins.has(origin)),
   credentials: true,
   exposedHeaders: ['Content-Disposition', 'X-Punch-Count']
 }));

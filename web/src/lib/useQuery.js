@@ -50,6 +50,7 @@ export function useQuery(key, fetcher, { ttl = DEFAULT_TTL, enabled = true } = {
       const data = await cacheFetch(key, fetcherRef.current, ttl);
       if (keyRef.current !== key) return; // a newer key took over
       setState({ key, data, loading: false, error: null, isStale: false });
+      return data;
     } catch (e) {
       if (keyRef.current !== key) return;
       setState((s) => ({ ...s, key, loading: false, error: e.message }));

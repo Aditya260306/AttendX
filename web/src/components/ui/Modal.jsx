@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { Icon } from './Icon';
 import { springSoft } from '../../lib/motion';
 
 export function Modal({ open, onClose, title, subtitle, children, width = 420 }) {
@@ -28,7 +28,7 @@ export function Modal({ open, onClose, title, subtitle, children, width = 420 })
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="absolute inset-0 bg-[rgba(23,22,15,0.35)] backdrop-blur-sm"
+            className="absolute inset-0 bg-black/30"
           />
           <motion.div
             initial={{ opacity: 0, scale: 0.94, y: 10 }}
@@ -36,23 +36,25 @@ export function Modal({ open, onClose, title, subtitle, children, width = 420 })
             exit={{ opacity: 0, scale: 0.96, y: 6 }}
             transition={springSoft}
             style={{ width }}
-            className="relative flex flex-col max-h-[90vh] rounded-card border border-[var(--color-hairline-strong)] bg-[var(--color-surface-solid)] shadow-[0_24px_60px_rgba(23,22,15,0.22)] overflow-hidden"
+            className="relative flex flex-col max-w-full max-h-[90vh] rounded-card border border-border bg-surface shadow-[0_16px_48px_rgba(0,0,0,0.2)] overflow-hidden"
           >
             {/* Pinned header — never scrolls away */}
-            <div className="flex items-start justify-between px-6 pt-6 pb-4 shrink-0">
-              <div>
-                <h3 className="font-serif text-[19px] text-ink">{title}</h3>
-                {subtitle && <p className="text-[13px] text-ink-muted mt-1">{subtitle}</p>}
+            <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 shrink-0 border-b border-border">
+              <div className="min-w-0">
+                <h3 className="text-title-lg font-semibold text-text">{title}</h3>
+                {subtitle && <p className="text-body text-text-secondary mt-0.5">{subtitle}</p>}
               </div>
               <button
+                type="button"
                 onClick={onClose}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-ink-muted hover:bg-[var(--color-hairline)] transition-colors"
+                title="Close (Esc)"
+                className="size-7 shrink-0 rounded-control flex items-center justify-center text-text-secondary hover:bg-hover transition-colors"
               >
-                <X size={15} strokeWidth={1.75} />
+                <Icon name="close" size={16} />
               </button>
             </div>
             {/* Scrollable body */}
-            <div className="flex-1 overflow-y-auto px-6 pb-6">{children}</div>
+            <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
           </motion.div>
         </motion.div>
       )}

@@ -107,6 +107,7 @@ exports.getEmployeeAttendance = async (req, res) => {
 exports.getRawPunches = async (req, res) => {
   try {
     const { enroll_number, work_date, device_id } = req.query;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 500);
 
     let query = supabase
       .from('raw_punches')
@@ -122,7 +123,7 @@ exports.getRawPunches = async (req, res) => {
     }
     if (device_id) query = query.eq('device_id', device_id);
 
-    const { data, error } = await query.limit(500);
+    const { data, error } = await query.limit(limit);
 
     if (error) throw error;
 
@@ -319,7 +320,7 @@ exports.addManualPunch = async (req, res) => {
         punch_time,
         device_id,
         source: 'manual',
-        added_by: req.user?.name || 'admin',
+        added_by: req.user?.email || req.user?.id || 'admin',
         reason
       })
       .select()
@@ -360,14 +361,14 @@ exports.upsertDailyAttendance = async (req, res) => {
       });
     }
 
-    // Auto-convert to half-day if late
-    if (in_time && status === 'present') {
-      const { data: rules } = await supabase.from('attendance_rules').select('late_arrival_time').order('created_at', { ascending: true }).limit(1).maybeSingle();
-      if (rules && rules.late_arrival_time) {
-        const punchTime = in_time.slice(11, 19); // HH:mm:ss
-        if (punchTime > rules.late_arrival_time) {
-          status = 'half-day';
-        }
+    // A late in-time (after late arrival time + grace) marks the day late. The status the
+    // admin picked is kept as is — a manual edit is never turned into a half-day.
+    if (in_time && status === 'present' && is_late === undefined) {
+      const { data: rules } = await supabase.from('attendance_rules').select('late_arrival_time, grace_period_minutes')
+        .order('created_at', { ascending: true }).limit(1).maybeSingle();
+      const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+      if (rules?.late_arrival_time && /^\d{2}:\d{2}/.test(String(in_time).slice(11, 16))) {
+        is_late = toMin(String(in_time).slice(11, 16)) > toMin(rules.late_arrival_time) + (Number(rules.grace_period_minutes) || 0);
       }
     }
 
@@ -380,7 +381,8 @@ exports.upsertDailyAttendance = async (req, res) => {
       .single();
 
     let newHistory = [];
-    let isModified = false;
+    // A day entered by hand is always protected from automatic recalculation.
+    let isModified = !existing;
 
     if (existing) {
       if (

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown } from 'lucide-react';
+import { Icon } from './Icon';
 import { springSnappy } from '../../lib/motion';
 
 export function Dropdown({ value, onChange, options, className = '', width }) {
@@ -45,10 +45,10 @@ export function Dropdown({ value, onChange, options, className = '', width }) {
         ref={triggerRef}
         type="button"
         onClick={openMenu}
-        className={`flex items-center justify-between gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] text-[13.5px] text-ink hover:bg-[var(--color-hairline)] transition-colors ${className}`}
+        className={`flex items-center justify-between gap-1.5 h-7 pl-2.5 pr-1.5 rounded-control border border-border-strong bg-surface text-body font-medium text-text hover:bg-hover transition-colors ${className}`}
       >
         <span className="truncate">{selected?.label}</span>
-        <ChevronDown size={14} strokeWidth={1.75} className="text-ink-muted shrink-0" />
+        <Icon name="chevron-down" size={16} className="text-text-secondary" />
       </button>
 
       {createPortal(
@@ -62,7 +62,7 @@ export function Dropdown({ value, onChange, options, className = '', width }) {
               exit={{ opacity: 0, scale: 0.97, y: -2 }}
               transition={springSnappy}
               style={{ left: adjustedX, top: position.y, width: menuWidth }}
-              className="fixed z-[110] p-1.5 rounded-[16px] border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)] max-h-64 overflow-y-auto"
+              className="fixed z-[110] p-1 bg-surface border border-border rounded-card shadow-[0_8px_24px_rgba(0,0,0,0.12)] max-h-72 overflow-y-auto"
             >
               {options.map((o) => (
                 <button
@@ -73,15 +73,11 @@ export function Dropdown({ value, onChange, options, className = '', width }) {
                     onChange(o.value);
                     setOpen(false);
                   }}
-                  className={`w-full flex items-center gap-2.5 px-3.5 h-9 mb-0.5 last:mb-0 rounded-[10px] text-[13px] font-medium text-left transition-colors hover:bg-[var(--color-hairline)] ${
-                    o.value === value ? 'text-ink' : 'text-ink-secondary hover:text-ink'
+                  className={`w-full flex items-center gap-2 px-2 h-8 rounded-control text-body font-medium text-left transition-colors hover:bg-hover ${
+                    o.value === value ? 'text-text bg-selected' : 'text-text'
                   }`}
                 >
-                  <Check
-                    size={13}
-                    strokeWidth={2.25}
-                    className={o.value === value ? 'text-sage' : 'invisible'}
-                  />
+                  <Icon name="check" size={16} className={o.value === value ? 'text-brand' : 'invisible'} />
                   <span className="truncate">{o.label}</span>
                 </button>
               ))}

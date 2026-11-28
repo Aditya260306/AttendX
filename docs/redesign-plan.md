@@ -153,3 +153,28 @@ Dark mode later would add the 12 main pages again (≈ 44 total).
 - Chosen: **Home A**, **Attendance A**, **Payroll B**, collected on the Figma page "Screens — selected".
 - Pay slip shows **earnings only**: basic salary for paid days + overtime. **No PF, no professional tax, no deductions section.**
 - Logo: a `Logo` component (Small for the title bar, Large for the pay slip). It is currently a placeholder "B" mark and will be replaced with the real BSIPL logo file.
+
+## 10. Porting to code (started 28 Nov 2026)
+
+The web app now runs in the BSIPL shell and doubles as a Windows desktop app.
+
+| Done | What |
+|---|---|
+| ✅ | Tokens: BSIPL colours, Inter (bundled, works offline), type scale — `web/src/index.css`. Old token names point at the new values, so unported pages already use the new colours. |
+| ✅ | Icons: all 84 BSIPL duotone icons exported from Figma → `web/src/assets/icons`, used through `<Icon name="…" />`. |
+| ✅ | Shell: title bar (logo, Ctrl K search, sync pill), ribbon (File · Home · View; double-click a tab or Ctrl+F1 to collapse), navigation pane, status bar — `web/src/components/layout`. Pages describe their ribbon with `usePageChrome()`. |
+| ✅ | Home (variant A) — `web/src/pages/Dashboard.jsx`. |
+| ✅ | Desktop app — `desktop/` (Electron). `npm run dev` (against Vite), `npm start` (built app), `npm run dist` (Windows installer in `desktop/release`). |
+| ✅ | Attendance (A, month grid) + week view — `web/src/pages/Attendance.jsx`, `components/attendance/MonthGrid.jsx`, day codes in `lib/attendanceCodes.js`. Click a day for the punch popover; Ctrl/Shift-click to select several; right-click for actions; keys: arrows move, Space opens the popover, Enter edits, P / H / A mark the selected days, Esc clears. |
+| ✅ | Shared controls restyled to BSIPL (buttons, inputs, dropdowns, menus, popovers, dialogs), so every dialog already matches. |
+| ✅ | Motion: spring presets in `lib/motion.js`, CSS springs in `index.css` (press, lift, pop, rise). Sliding tab / nav / list indicators, panels and popovers spring in, pages rise in, numbers pop when they change. Follows Windows "reduce motion". |
+| ✅ | Payroll (B, reading pane) — list + the real A4 slip (`components/payroll/SalarySlip.jsx`, shared with printing). Finalise / unlock one slip (`POST /api/payroll/:id/finalize`), Excel export, arrow keys move through slips; narrow windows switch between list and slip. |
+| ✅ | Employees list — sortable columns, row menu, ribbon (New · Selection · Devices · View). Push to / remove from device via `POST /api/employees/device-push` (the agent carries it out). Lists and profiles show the current salary from the salary history. |
+| ✅ | Employee profile — Overview (details, month numbers, recent punches), Attendance (month calendar + day panel with actions), Salary (salary form, history, every slip with view / print). |
+| ✅ | Devices — list + detail (users on device vs. assigned employees, punches today, last sync, shift, sync activity incl. queued commands). Ribbon: add / edit / deactivate / remove, sync now, set device time, restart, compare users, upload backup, download log. |
+| ✅ | Settings — General (company, late arrival = default shift start + grace, weekly offs, overtime, automatic sync), Holidays (add / edit / remove, year switch, CSV import), Company leave. Save / Discard in the ribbon and a sticky unsaved-changes bar. |
+| ⏳ | File backstage → remaining dialogs (restyle) → states → sign-in screen → Reports (keep or drop). |
+
+**Responsive rules:** below 1280 px the "Needs attention" panel becomes a button; below 1024 px the navigation becomes an icon rail; tables drop less important columns by available width (container queries); the ribbon scrolls sideways and hides group names on narrow windows. Minimum desktop window 800 × 560.
+
+**Desktop build:** set `VITE_API_URL` (the office server running the API, e.g. `http://192.168.1.10:1300`) plus the Supabase URL/key in `web/.env.production` before `npm run dist`. The API allows the desktop app's origin (`app://attendx`) automatically.

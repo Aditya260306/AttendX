@@ -43,20 +43,18 @@ export function cacheSet(key, data, ttl) {
  * Call this after mutations (create, update, delete).
  */
 export function cacheInvalidate(keyOrPattern) {
+  // A request already running for an invalidated key may return pre-edit data: forget it too,
+  // so the next read starts a fresh request and the old one can't write back into the cache.
   if (typeof keyOrPattern === 'string') {
     store.delete(keyOrPattern);
-  } else {
-    // regex or function predicate
-    for (const k of store.keys()) {
-      const match =
-        keyOrPattern instanceof RegExp
-          ? keyOrPattern.test(k)
-          : typeof keyOrPattern === 'function'
-          ? keyOrPattern(k)
-          : false;
-      if (match) store.delete(k);
-    }
+    inFlight.delete(keyOrPattern);
+    return;
   }
+  const match = (k) => (keyOrPattern instanceof RegExp
+    ? keyOrPattern.test(k)
+    : typeof keyOrPattern === 'function' ? keyOrPattern(k) : false);
+  for (const k of [...store.keys()]) if (match(k)) store.delete(k);
+  for (const k of [...inFlight.keys()]) if (match(k)) inFlight.delete(k);
 }
 
 export function cacheSubscribe(key, fn) {
@@ -69,8 +67,12 @@ export function cacheSubscribe(key, fn) {
 export async function cacheFetch(key, fetcher, ttl) {
   if (inFlight.has(key)) return inFlight.get(key);
   const promise = fetcher()
-    .then((data) => { cacheSet(key, data, ttl); return data; })
-    .finally(() => inFlight.delete(key));
+    .then((data) => {
+      // Only cache if this request wasn't invalidated (edit, logout) while it was running.
+      if (inFlight.get(key) === promise) cacheSet(key, data, ttl);
+      return data;
+    })
+    .finally(() => { if (inFlight.get(key) === promise) inFlight.delete(key); });
   inFlight.set(key, promise);
   return promise;
 }

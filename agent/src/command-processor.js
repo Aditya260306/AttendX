@@ -185,9 +185,17 @@ async function processCommands(zkManager) {
 
         case 'clear_logs': {
           // Never wipe the device before every punch on it is safely stored.
+          // The device is locked meanwhile so a punch made during the sync can't be wiped.
           const { syncAttendance } = require('./sync-service');
-          await syncAttendance(zkManager, machineId, cmd.device_id);
-          await zkManager.clearAttendanceLog(machineId);
+          await zkManager.setDeviceEnabled(machineId, false);
+          try {
+            await syncAttendance(zkManager, machineId, cmd.device_id);
+            await zkManager.clearAttendanceLog(machineId);
+          } finally {
+            try { await zkManager.setDeviceEnabled(machineId, true); } catch (e) {
+              logger.error(`Could not unlock ${deviceName} after clearing logs — restart it: ${e.message}`);
+            }
+          }
           result = 'Attendance logs cleared on device';
           await logSync(cmd.device_id, deviceName, 'clear_logs', 0, 'success', result);
           break;

@@ -17,8 +17,12 @@ export default function PrintRegister() {
   const [state, setState] = useState({ loading: true, error: null, reg: null });
 
   useEffect(() => {
+    if (!/^\d{4}-\d{2}$/.test(month || '')) {
+      setState({ loading: false, error: 'No month chosen — open this page from Attendance → Print.', reg: null });
+      return;
+    }
     api.getAttendanceRegister(month, department)
-      .then((r) => setState({ loading: false, error: null, reg: r.data }))
+      .then((r) => setState({ loading: false, error: r.data ? null : 'No register data returned', reg: r.data || null }))
       .catch((e) => setState({ loading: false, error: e.message, reg: null }));
   }, [month, department]);
 
@@ -29,7 +33,7 @@ export default function PrintRegister() {
     <div className="reg-root">
       <style>{CSS}</style>
       <div className="toolbar no-print">
-        <span>{state.loading ? 'Loading…' : state.error || `${reg.rows.length} employees`}</span>
+        <span>{state.loading ? 'Loading…' : state.error || `${reg?.rows?.length ?? 0} employees`}</span>
         <button type="button" onClick={() => window.print()} disabled={!reg}><Printer size={14} /> Print / Save as PDF</button>
       </div>
       {reg && (

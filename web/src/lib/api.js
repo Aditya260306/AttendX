@@ -93,6 +93,8 @@ export const api = {
 
   // Employees
   syncEmployees: (data) => client.post('/api/employees/sync', data),
+  /** action 'add' puts employees on their device (or deviceId); 'remove' takes them off. */
+  devicePush: (employeeIds, action = 'add', deviceId = null) => client.post('/api/employees/device-push', { employee_ids: employeeIds, action, device_id: deviceId }),
   removeMissingEmployees: (reviewId, employeeIds) => client.post(`/api/employees/device-review/${reviewId}/remove`, { employeeIds }),
   addDeviceEmployees: (reviewId, enrollNumbers) => client.post(`/api/employees/device-review/${reviewId}/add`, { enrollNumbers }),
   getEmployees: (params) => client.get('/api/employees', { params }),
@@ -101,6 +103,7 @@ export const api = {
   updateEmployee: (id, data) => client.put(`/api/employees/${id}`, data),
   deleteEmployee: (id) => client.delete(`/api/employees/${id}`),
   getSalaryStructure: (id) => client.get(`/api/employees/${id}/salary-structure`),
+  getSalaryHistory: (id) => client.get(`/api/employees/${id}/salary-structure`, { params: { all: 1 } }),
   updateSalaryStructure: (id, data) => client.post(`/api/employees/${id}/salary-structure`, data),
 
   // Attendance
@@ -149,14 +152,14 @@ export const api = {
   getAttlogExportStatus: (commandId) => client.get(`/api/attendance/attlog-export/${commandId}/status`),
   downloadAttlogExport: (commandId, params) =>
     client.get(`/api/attendance/attlog-export/${commandId}`, { params, responseType: 'blob' }),
-  addManualPunch: (data) => client.post('/api/attendance/punches/manual', data),
+  addManualPunch: (data) => client.post('/api/attendance/punches/manual', data).then(afterAttendanceChange),
   getMonthSummary: (month) => client.get('/api/attendance/summary/month', { params: { month } }),
-  upsertDailyAttendance: (data) => client.put('/api/attendance/daily', data),
-  rewindAttendance: (data) => client.post('/api/attendance/rewind', data),
+  upsertDailyAttendance: (data) => client.put('/api/attendance/daily', data).then(afterAttendanceChange),
+  rewindAttendance: (data) => client.post('/api/attendance/rewind', data).then(afterAttendanceChange),
   syncAttendanceRange: (data) => client.post('/api/attendance/sync', data),
   getSyncStatus: (commandId) => client.get(`/api/attendance/sync/${commandId}/status`),
   syncAttendance: (data) => client.post('/api/attendance/sync', data),
-  recomputeAttendance: (data) => client.post('/api/attendance/recompute', data),
+  recomputeAttendance: (data) => client.post('/api/attendance/recompute', data).then(afterAttendanceChange),
 
 
 
@@ -170,6 +173,7 @@ export const api = {
   exportPayroll: (month) => client.get('/api/payroll/export/bank', { params: { month } }),
   updatePayroll: (id, data) => client.put(`/api/payroll/${id}`, data).then(afterPayrollChange),
   unlockPayroll: (id) => client.post(`/api/payroll/${id}/unlock`).then(afterPayrollChange),
+  finalizeOne: (id) => client.post(`/api/payroll/${id}/finalize`).then(afterPayrollChange),
   resetPayroll: (id, reason) => client.post(`/api/payroll/${id}/reset`, { reason }).then(afterPayrollChange),
   getPayrollHistory: (id) => client.get(`/api/payroll/${id}/history`),
 
@@ -184,12 +188,13 @@ export const api = {
 
   // Settings
   getAttendanceRules: () => client.get('/api/settings/attendance-rules'),
-  updateAttendanceRules: (data) => client.put('/api/settings/attendance-rules', data),
+  updateAttendanceRules: (data) => client.put('/api/settings/attendance-rules', data).then(afterAttendanceChange),
   getCompanySettings: () => client.get('/api/settings/company'),
   updateCompanySettings: (data) => client.put('/api/settings/company', data),
   getHolidays: (year) => client.get('/api/settings/holidays', { params: { year } }),
-  addHoliday: (data) => client.post('/api/settings/holidays', data),
-  deleteHoliday: (id) => client.delete(`/api/settings/holidays/${id}`),
+  // Holiday / weekly-off changes recalculate past attendance on the server.
+  addHoliday: (data) => client.post('/api/settings/holidays', data).then(afterAttendanceChange),
+  deleteHoliday: (id) => client.delete(`/api/settings/holidays/${id}`).then(afterAttendanceChange),
 
   // Reports
   getAttendanceTrends: (month) => client.get('/api/reports/attendance-trends', { params: { month } }),

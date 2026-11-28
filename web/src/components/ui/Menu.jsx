@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { springSnappy } from '../../lib/motion';
+import { Icon as BsiplIcon } from './Icon';
 
 export function useMenu() {
   const [open, setOpen] = useState(false);
@@ -43,7 +44,7 @@ export function Menu({ open, onClose, position, items, width = 200 }) {
   }, [open, onClose]);
 
   const adjustedX = Math.min(position.x, window.innerWidth - width - 12);
-  const adjustedY = Math.min(position.y, window.innerHeight - items.length * 36 - 24);
+  const adjustedY = Math.min(position.y, window.innerHeight - items.length * 32 - 16);
 
   return createPortal(
     <AnimatePresence>
@@ -56,11 +57,11 @@ export function Menu({ open, onClose, position, items, width = 200 }) {
           exit={{ opacity: 0, scale: 0.96, y: -2 }}
           transition={springSnappy}
           style={{ left: adjustedX, top: adjustedY, width }}
-          className="fixed z-50 p-1.5 rounded-[16px] border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)]"
+          className="fixed z-50 p-1 bg-surface border border-border rounded-card shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
         >
           {items.map((item, i) =>
             item.type === 'separator' ? (
-              <div key={i} className="my-1.5 h-px bg-[var(--color-hairline)]" />
+              <div key={i} className="my-1 h-px bg-border" />
             ) : (
               <button
                 key={i}
@@ -70,12 +71,13 @@ export function Menu({ open, onClose, position, items, width = 200 }) {
                   item.onClick?.();
                 }}
                 disabled={item.disabled}
-                className={`w-full flex items-center gap-2.5 px-3.5 h-9 mb-0.5 last:mb-0 rounded-[10px] text-[13px] font-medium text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                  item.danger ? 'text-[#8a4a68] hover:bg-mauve-soft' : 'text-ink hover:bg-[var(--color-hairline)]'
+                className={`w-full flex items-center gap-2 px-2 h-8 rounded-control text-body font-medium text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                  item.danger ? 'text-danger hover:bg-danger-bg' : 'text-text hover:bg-hover'
                 }`}
               >
-                {item.icon && <item.icon size={14} strokeWidth={1.75} />}
-                {item.label}
+                {item.icon && (typeof item.icon === 'string' ? <BsiplIcon name={item.icon} size={16} /> : <item.icon size={14} strokeWidth={1.75} />)}
+                <span className="flex-1 truncate">{item.label}</span>
+                {item.shortcut && <span className="text-caption text-text-tertiary">{item.shortcut}</span>}
               </button>
             )
           )}

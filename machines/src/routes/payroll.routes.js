@@ -13,6 +13,7 @@ router.post('/finalize', payrollController.finalizePayroll);
 // Per-record edit & unlock (must come before /:payroll_id/slip to avoid collision)
 router.put('/:id', payrollController.updatePayroll);
 router.post('/:id/unlock', payrollController.unlockPayroll);
+router.post('/:id/finalize', payrollController.finalizeOne);
 router.post('/:id/reset', payrollController.resetPayroll);
 router.get('/:id/history', payrollController.getPayrollHistory);
 

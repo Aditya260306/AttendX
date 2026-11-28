@@ -36,13 +36,15 @@ export default function App() {
   if (window.location.pathname.startsWith('/print/')) {
     return (
       <BrowserRouter>
-        <Suspense fallback={null}>
-          <Routes>
-            <Route path="/print/slip/:id" element={<PrintSlips />} />
-            <Route path="/print/slips" element={<PrintSlips />} />
-            <Route path="/print/register" element={<PrintRegister />} />
-          </Routes>
-        </Suspense>
+        <PageErrorBoundary>
+          <Suspense fallback={null}>
+            <Routes>
+              <Route path="/print/slip/:id" element={<PrintSlips />} />
+              <Route path="/print/slips" element={<PrintSlips />} />
+              <Route path="/print/register" element={<PrintRegister />} />
+            </Routes>
+          </Suspense>
+        </PageErrorBoundary>
       </BrowserRouter>
     );
   }
@@ -65,7 +67,11 @@ export default function App() {
         </Suspense>
         </PageErrorBoundary>
       </AppShell>
-      <Toaster position="bottom-right" />
+      <Toaster
+        position="bottom-right"
+        containerStyle={{ bottom: 40, right: 16 }}
+        toastOptions={{ style: { fontSize: 12, borderRadius: 8, border: '1px solid #e6e6e6', boxShadow: '0 8px 24px rgba(0,0,0,0.12)', padding: '8px 12px' } }}
+      />
     </BrowserRouter>
   );
 }

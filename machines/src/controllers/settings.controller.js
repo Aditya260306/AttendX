@@ -1,5 +1,14 @@
 const { supabase } = require('../config/supabase');
-const { pick } = require('../utils/attendance-utils');
+const { pick, localDateStr } = require('../utils/attendance-utils');
+const { recomputeRange } = require('../services/attendance-calc');
+
+// Holidays and weekly offs decide what a day with no punches is stored as, so past days
+// are recalculated when they change. Never fails the request: the change itself is saved.
+async function recomputePast(start, end) {
+  const today = localDateStr();
+  if (!start || start > today) return null;
+  try { return await recomputeRange(start, end && end < today ? end : today); } catch (e) { return { error: e.message }; }
+}
 // There must be exactly one rules row; always read the oldest so every caller sees the same one.
 const rulesRow = (cols = '*') => supabase.from('attendance_rules').select(cols).order('created_at', { ascending: true }).limit(1).maybeSingle();
 
@@ -60,7 +69,11 @@ exports.updateAttendanceRules = async (req, res) => {
 
     const { data, error } = await supabase.from('attendance_rules').update(updates).eq('id', existing.id).select().single();
     if (error) throw error;
-    res.json({ success: true, message: 'Attendance rules updated successfully', data });
+    // New weekly offs apply from this month on; earlier months keep how they were stored.
+    const recomputed = updates.weekend_days !== undefined
+      && JSON.stringify(updates.weekend_days) !== JSON.stringify(existing.weekend_days)
+      ? await recomputePast(`${localDateStr().slice(0, 7)}-01`) : null;
+    res.json({ success: true, message: 'Attendance rules updated successfully', data, recomputed });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -122,11 +135,13 @@ exports.addHoliday = async (req, res) => {
       .single();
 
     if (error) throw error;
+    const recomputed = await recomputePast(String(data.holiday_date).slice(0, 10), String(data.holiday_date).slice(0, 10));
 
     res.status(201).json({
       success: true,
       message: 'Holiday added successfully',
-      data
+      data,
+      recomputed
     });
   } catch (err) {
     res.status(500).json({
@@ -149,11 +164,13 @@ exports.deleteHoliday = async (req, res) => {
       .single();
 
     if (error) throw error;
+    const recomputed = await recomputePast(String(data.holiday_date).slice(0, 10), String(data.holiday_date).slice(0, 10));
 
     res.json({
       success: true,
       message: 'Holiday deleted successfully',
-      data
+      data,
+      recomputed
     });
   } catch (err) {
     res.status(500).json({

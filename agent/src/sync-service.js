@@ -593,13 +593,21 @@ async function computeDailyAttendance(dateStr) {
     if (d.shift_start) deviceShiftMap[d.id] = d.shift_start;
   }
 
-  const { data: punches, error: punchesError } = await supabase
-    .from('raw_punches')
-    .select('enroll_number, punch_time, device_id')
-    .gte('punch_time', dayStart)
-    .lte('punch_time', dayEnd)
-    .order('punch_time');
-  if (punchesError) throw punchesError;
+  // Read in pages: the API returns at most 1,000 rows per request.
+  const punches = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error: punchesError } = await supabase
+      .from('raw_punches')
+      .select('enroll_number, punch_time, device_id')
+      .gte('punch_time', dayStart)
+      .lte('punch_time', dayEnd)
+      .order('punch_time')
+      .order('enroll_number')
+      .range(from, from + 999);
+    if (punchesError) throw punchesError;
+    punches.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
 
   // Group punches by employee
   const punchMap = {};

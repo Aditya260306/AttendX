@@ -36,7 +36,7 @@ export function Popover({ open, onClose, position, children, width = 220 }) {
           exit={{ opacity: 0, scale: 0.96, y: -2 }}
           transition={springSnappy}
           style={{ left: adjustedX, top: adjustedY, width }}
-          className="fixed z-50 p-4 rounded-[16px] border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)]"
+          className="fixed z-50 p-3 bg-surface border border-border rounded-card shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
         >
           {children}
         </motion.div>

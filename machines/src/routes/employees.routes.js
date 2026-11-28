@@ -6,6 +6,7 @@ const employeeDeviceController = require('../controllers/employee-device.control
 // Employee CRUD
 router.get('/', employeesController.getAllEmployees);
 router.post('/sync', employeeDeviceController.review);
+router.post('/device-push', employeesController.devicePush);
 router.post('/device-review/:reviewId/remove', employeeDeviceController.removeMissing);
 router.post('/device-review/:reviewId/add', employeeDeviceController.addDeviceOnly);
 router.get('/:id', employeesController.getEmployeeById);

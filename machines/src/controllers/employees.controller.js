@@ -1,10 +1,61 @@
 const { supabase } = require('../config/supabase');
-const { pick } = require('../utils/attendance-utils');
+const { pick, localDateStr, addDays, fetchAll } = require('../utils/attendance-utils');
+
+/**
+ * Record an employee's salary. A change applies from the 1st of the current month: the old
+ * structure is closed at the end of last month so earlier months keep the old salary.
+ * A structure that already starts this month (or later) is simply updated.
+ */
+async function setSalary(employeeId, baseSalary, { startFrom = null } = {}) {
+  const base = Number(baseSalary);
+  const monthStart = `${localDateStr().slice(0, 7)}-01`;
+  const row = { base_salary: base, dearness_allowance: 0, house_rent_allowance: 0, transport_allowance: 0,
+    special_allowance: 0, professional_tax: 0, provident_fund_employee: 0, total_salary: base };
+
+  const { data: open, error } = await supabase.from('salary_structure').select('*')
+    .eq('employee_id', employeeId).is('effective_to', null)
+    .order('effective_from', { ascending: false }).limit(1).maybeSingle();
+  if (error) throw error;
+
+  if (open && String(open.effective_from).slice(0, 10) >= monthStart) {
+    const { data, error: upErr } = await supabase.from('salary_structure').update(row).eq('id', open.id).select().single();
+    if (upErr) throw upErr;
+    return data;
+  }
+  if (open) {
+    const { error: closeErr } = await supabase.from('salary_structure')
+      .update({ effective_to: addDays(monthStart, -1) }).eq('id', open.id);
+    if (closeErr) throw closeErr;
+  }
+  const effectiveFrom = open ? monthStart : (startFrom ? String(startFrom).slice(0, 10) : monthStart);
+  const { data, error: insErr } = await supabase.from('salary_structure')
+    .insert({ employee_id: employeeId, effective_from: effectiveFrom, ...row }).select().single();
+  if (insErr) throw insErr;
+  return data;
+}
 
 const EMPLOYEE_EDITABLE = ['name', 'email', 'phone', 'department', 'designation', 'employment_type',
   'joining_date', 'base_salary', 'track_attendance', 'primary_device_id', 'is_active', 'privilege',
   'card_number', 'password', 'overtime_eligible'];
 const stripSecrets = (e) => { if (!e) return e; const { password, ...rest } = e; return rest; };
+
+/**
+ * base_salary on the employee row can be stale (older imports); the salary history is what
+ * payroll uses. Show the current salary from the history so screens and slips agree.
+ */
+async function withCurrentSalary(rows) {
+  if (!rows.length) return rows;
+  const ids = rows.map((r) => r.id);
+  const { data, error } = await supabase.from('salary_structure')
+    .select('employee_id, base_salary, effective_from').in('employee_id', ids).is('effective_to', null);
+  if (error) return rows; // never block the list on this
+  const current = {};
+  for (const s of data || []) {
+    const prev = current[s.employee_id];
+    if (!prev || String(s.effective_from) > String(prev.effective_from)) current[s.employee_id] = s;
+  }
+  return rows.map((r) => (current[r.id] ? { ...r, base_salary: Number(current[r.id].base_salary) } : r));
+}
 
 // Helper to push a command to all active devices (or a specific primary device)
 const pushToAllDevices = async (commandType, payload, primaryDeviceId = null) => {
@@ -34,28 +85,66 @@ const pushToAllDevices = async (commandType, payload, primaryDeviceId = null) =>
   }
 };
 
+// Put employees on a fingerprint device, or take them off it — explicit admin actions.
+// POST /api/employees/device-push   { employee_ids: [], device_id?, action: 'add' | 'remove' }
+// device_id defaults to each employee's own device. The office agent carries the command out.
+exports.devicePush = async (req, res) => {
+  try {
+    const { employee_ids: ids, device_id: deviceId = null, action = 'add' } = req.body || {};
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500) return res.status(400).json({ success: false, error: 'Choose 1–500 employees' });
+    if (!['add', 'remove'].includes(action)) return res.status(400).json({ success: false, error: 'action must be add or remove' });
+
+    const [{ data: emps, error }, { data: devices, error: devErr }] = await Promise.all([
+      supabase.from('employees').select('id, enroll_number, name, privilege, card_number, password, primary_device_id').in('id', ids),
+      supabase.from('devices').select('id, name, is_active'),
+    ]);
+    if (error) throw error;
+    if (devErr) throw devErr;
+    const active = new Map((devices || []).filter((d) => d.is_active !== false).map((d) => [d.id, d]));
+    if (deviceId && !active.has(deviceId)) return res.status(400).json({ success: false, error: 'That device is not active' });
+
+    const commands = [];
+    const skipped = [];
+    for (const e of emps || []) {
+      const target = deviceId || e.primary_device_id;
+      if (!target || !active.has(target)) { skipped.push(e.name); continue; }
+      commands.push({
+        device_id: target,
+        command_type: action === 'add' ? 'add_user' : 'delete_user',
+        payload: action === 'add'
+          ? { transport: 'lan', enroll_number: e.enroll_number, name: e.name, privilege: e.privilege || 0, cardNumber: e.card_number || '0', password: e.password || '' }
+          : { transport: 'lan', enroll_number: e.enroll_number },
+        priority: 5,
+        status: 'pending',
+      });
+    }
+    if (commands.length) {
+      const { error: insErr } = await supabase.from('device_commands').insert(commands);
+      if (insErr) throw insErr;
+    }
+    res.json({ success: true, queued: commands.length, skipped });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+};
+
 // Get all employees
 exports.getAllEmployees = async (req, res) => {
   try {
     const { department, is_active } = req.query;
 
-    let query = supabase
-      .from('employees')
-      .select('*')
-      .eq('is_deleted', false)
-      .order('name');
-
-    if (department) query = query.eq('department', department);
-    if (is_active !== undefined) query = query.eq('is_active', is_active === 'true');
-
-    const { data, error } = await query;
-
-    if (error) throw error;
+    // A fresh query per page (the builder is mutable); id breaks ties so pages never overlap.
+    const data = await fetchAll(() => {
+      let query = supabase.from('employees').select('*').eq('is_deleted', false).order('name').order('id');
+      if (department) query = query.eq('department', department);
+      if (is_active !== undefined) query = query.eq('is_active', is_active === 'true');
+      return query;
+    });
 
     res.json({
       success: true,
       count: data.length,
-      data: (data || []).map(stripSecrets)
+      data: (await withCurrentSalary(data)).map(stripSecrets)
     });
   } catch (err) {
     res.status(500).json({
@@ -82,7 +171,7 @@ exports.getEmployeeById = async (req, res) => {
 
     res.json({
       success: true,
-      data: stripSecrets(data)
+      data: stripSecrets((await withCurrentSalary([data]))[0])
     });
   } catch (err) {
     res.status(500).json({
@@ -144,7 +233,10 @@ exports.createEmployee = async (req, res) => {
       .single();
 
     if (error) throw error;
-    
+
+    // Without a salary structure payroll would skip this employee.
+    await setSalary(data.id, data.base_salary, { startFrom: data.joining_date });
+
     // Dispatch to devices (only to primary if set)
     await pushToAllDevices('add_user', {
       enroll_number: data.enroll_number,
@@ -157,7 +249,7 @@ exports.createEmployee = async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Employee created successfully',
-      data
+      data: stripSecrets(data)
     });
   } catch (err) {
     res.status(500).json({
@@ -189,49 +281,8 @@ exports.updateEmployee = async (req, res) => {
 
     if (error) throw error;
 
-    // If base_salary changed, keep salary_structure in sync
-    if (updates.base_salary !== undefined) {
-      const baseSalary = Number(updates.base_salary);
-
-      // Get current active salary structure
-      const { data: existing } = await supabase
-        .from('salary_structure')
-        .select('*')
-        .eq('employee_id', id)
-        .is('effective_to', null)
-        .single();
-
-      if (existing) {
-        // Update the existing active row — preserve deductions, zero out allowances
-        await supabase
-          .from('salary_structure')
-          .update({
-            base_salary: baseSalary,
-            dearness_allowance: 0,
-            house_rent_allowance: 0,
-            transport_allowance: 0,
-            special_allowance: 0,
-            total_salary: baseSalary
-          })
-          .eq('id', existing.id);
-      } else {
-        // No structure yet — create one from scratch
-        await supabase
-          .from('salary_structure')
-          .insert({
-            employee_id: id,
-            effective_from: new Date().toISOString().split('T')[0],
-            base_salary: baseSalary,
-            dearness_allowance: 0,
-            house_rent_allowance: 0,
-            transport_allowance: 0,
-            special_allowance: 0,
-            professional_tax: 0,
-            provident_fund_employee: 0,
-            total_salary: baseSalary
-          });
-      }
-    }
+    // Salary change applies from this month; earlier months keep the old salary.
+    if (updates.base_salary !== undefined) await setSalary(id, updates.base_salary);
 
     // If the core fields or primary device were updated, dispatch to devices
     if (updates.name || updates.privilege !== undefined || updates.card_number || updates.password || updates.primary_device_id !== undefined) {
@@ -247,7 +298,7 @@ exports.updateEmployee = async (req, res) => {
     res.json({
       success: true,
       message: 'Employee updated successfully',
-      data
+      data: stripSecrets(data)
     });
   } catch (err) {
     res.status(500).json({
@@ -292,12 +343,22 @@ exports.getSalaryStructure = async (req, res) => {
   try {
     const { id } = req.params;
 
+    // ?all=1 → every salary this employee has had, newest first (salary history)
+    if (req.query.all) {
+      const { data: all, error: allErr } = await supabase.from('salary_structure').select('*')
+        .eq('employee_id', id).order('effective_from', { ascending: false });
+      if (allErr) throw allErr;
+      return res.json({ success: true, data: all || [] });
+    }
+
     const { data, error } = await supabase
       .from('salary_structure')
       .select('*')
       .eq('employee_id', id)
       .is('effective_to', null)
-      .single();
+      .order('effective_from', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     if (error && error.code !== 'PGRST116') throw error;
 
@@ -319,32 +380,8 @@ exports.updateSalaryStructure = async (req, res) => {
     const { id } = req.params;
     const { base_salary } = req.body;
 
-    // First, mark old structure as inactive
-    await supabase
-      .from('salary_structure')
-      .update({ effective_to: new Date().toISOString().split('T')[0] })
-      .eq('employee_id', id)
-      .is('effective_to', null);
-
-    // Create new structure — total_salary = base_salary only (no allowances)
-    const { data, error } = await supabase
-      .from('salary_structure')
-      .insert({
-        employee_id: id,
-        effective_from: new Date().toISOString().split('T')[0],
-        base_salary,
-        dearness_allowance: 0,
-        house_rent_allowance: 0,
-        transport_allowance: 0,
-        special_allowance: 0,
-        professional_tax: 0,         // no deductions at BSIPL
-        provident_fund_employee: 0,
-        total_salary: base_salary  // single source of truth — no allowances
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
+    if (!(Number(base_salary) >= 0)) return res.status(400).json({ success: false, error: 'base_salary must be a number ≥ 0' });
+    const data = await setSalary(id, base_salary);
 
     // Keep employees.base_salary in sync so the list page matches the salary tab
     await supabase

@@ -33,8 +33,8 @@ function classifyDays({ bounds, statusByDate, weekendDays, holidaySet, joiningDa
     if (lv) return lv.paid === false ? 'unpaid-leave' : 'leave';
     if (stored === 'leave') return 'leave';
     if (date > today) return holidaySet.has(date) || weekendDays.has(dayName(date)) ? 'weekend' : 'future';
-    if (stored === 'absent') return 'absent';
     if (holidaySet.has(date)) return 'holiday';
+    if (stored === 'absent') return 'absent';
     if (stored === 'holiday') return 'holiday';
     if (weekendDays.has(dayName(date)) || stored === 'weekend') return 'weekend';
     return 'absent'; // working day with no record
@@ -53,6 +53,7 @@ function classifyDays({ bounds, statusByDate, weekendDays, holidaySet, joiningDa
       if (d < (knownStart || bounds.start) || d > (knownEnd || bounds.end)) break; // no data loaded there
       const k = kindOf(d);
       if (k === 'absent') n++;
+      else if (k === 'weekend' || k === 'holiday') continue; // other days off don't break the run
       else break;
     }
     return n;

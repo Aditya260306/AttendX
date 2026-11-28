@@ -120,8 +120,8 @@ exports.getDeviceHealth = async (req, res) => {
   try {
     const { data: devices, error } = await supabase
       .from('devices')
-      .select('id, name, status, last_seen, is_active')
-      .order('last_seen', { ascending: false });
+      .select('id, name, ip_address, status, last_seen, is_active')
+      .order('name', { ascending: true });
 
     if (error) throw error;
 

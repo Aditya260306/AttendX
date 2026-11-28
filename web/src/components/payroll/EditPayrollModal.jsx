@@ -44,7 +44,11 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
     setReason('');
     setError(null);
     setHistory(null);
-    api.getPayrollHistory(row.id).then((r) => setHistory(r.data || [])).catch(() => setHistory([]));
+    let current = true; // ignore a late answer for a slip that is no longer open
+    api.getPayrollHistory(row.id)
+      .then((r) => { if (current) setHistory(r.data || []); })
+      .catch(() => { if (current) setHistory([]); });
+    return () => { current = false; };
   }, [row, open]);
 
   const supportsLines = row && 'extra_lines' in row; // after database update 008
@@ -66,7 +70,9 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
   const setLine = (i, key, value) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
 
   const badLine = lines.some((l) => !String(l.label || '').trim() || !Number.isFinite(Number(l.amount)) || String(l.amount).trim() === '');
-  const canSave = changedFields.length && reason.trim() && !badLine && netPay >= 0;
+  // A blank or negative number must never be saved as 0 by accident.
+  const badNumber = NUM_FIELDS.some((k) => String(form[k] ?? '').trim() === '' || !Number.isFinite(Number(form[k])) || Number(form[k]) < 0);
+  const canSave = changedFields.length && reason.trim() && !badLine && !badNumber && netPay >= 0;
 
   const handleSave = async () => {
     setSaving(true);

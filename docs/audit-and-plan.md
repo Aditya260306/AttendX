@@ -218,3 +218,13 @@ SQL functions were not needed: recompute is already 0.8 s/month after Phase 1.
 - **Monthly report export**: Attendance → Monthly report gives an Excel file with Register, In-out times and Department summary sheets. Codes and paid days come from the same rules as payroll.
 - Verified: 38 unit tests pass; register for Nov builds in 1.2 s; payroll dry run total unchanged (₹4,17,282); edit modal, print slips, print register, Settings tabs checked in the browser.
 - For local testing without a login: `VITE_AUTH_DISABLED=true` (dev server only) with an API started with `AUTH_REQUIRED=false`. Never set either in production.
+
+## 12. Phase 5 — tests, CI and re-audit (28 Nov 2026)
+
+- **Tests**: 52 unit tests (`cd machines && npm test`), no database needed. New: payslip edit rules, company leave scope, monthly register, 1,000-row paging, Sat+Sun weekly-off penalty, holiday over a stored absence.
+- **CI**: `.github/workflows/ci.yml` runs on every push/PR: API + agent install (checks the node-zklib patch applies), API load check, unit tests, web lint + build.
+- **Re-audit fixes**
+  - Agent: device is locked while "Clear logs" reads, stores and wipes, so no punch is lost; day punches read in pages; tolerant connect on ESSL firmware; India time zone forced.
+  - API: new employees get a salary structure (and payroll falls back to base salary); salary changes apply from the 1st of this month and earlier months keep the old salary; compute and finalise for a month run one at a time; adding/removing a holiday or changing weekly offs recalculates attendance; a holiday wins over a stored "Absent"; the absence streak steps over weekly offs (Sat+Sun); manual day edits are protected and never turned into half-days (late is flagged instead); "Reset" reports when nothing was recalculated; device PIN no longer returned; audit fields record the user's email; India time zone forced; caches never store a read that raced an edit.
+  - Web: failed saves in the grid reload real data and say so; bulk mark recalculates every month touched; attendance edits refresh dashboard/reports; payslip editor can't save blank or negative numbers; print pages can't crash to a blank screen.
+- **Your decision needed**: employees with attendance tracking off are paid as if absent every day; unpaid company leave currently also makes holidays/weekly offs inside it unpaid.

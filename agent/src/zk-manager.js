@@ -68,7 +68,13 @@ class ZKManager {
           // Warm up the session state on the physical device. Some ESSL firmware
           // variants silently drop bulk reads if a lightweight command isn't sent
           // first to fully initialise the protocol buffers.
-          await zk.getInfo();
+          try {
+            await zk.getInfo();
+          } catch (infoErr) {
+            // Same firmware quirk as in ensureConnected(): a short reply makes node-zklib throw a
+            // RangeError while parsing. The device did answer, so the session is usable.
+            if (!(infoErr instanceof RangeError || /offset/i.test(errMsg(infoErr)))) throw infoErr;
+          }
         } catch (connectErr) {
           // Close the half-open session, otherwise the device stays "busy" for later attempts.
           try { await Promise.race([zk.disconnect(), new Promise((r) => setTimeout(r, 5000))]); } catch (_) {}
@@ -271,6 +277,17 @@ class ZKManager {
       logger.error(`deleteUser failed on ${device.config.name}: ${msg}`);
       throw new Error(msg);
     }
+  }
+
+  /**
+   * Lock (false) or unlock (true) the device keypad/scanner. While locked nobody can punch,
+   * so nothing can be recorded between "read the log" and "clear the log".
+   */
+  async setDeviceEnabled(machineId, enabled) {
+    if (!await this.ensureConnected(machineId)) throw new Error('Not connected');
+    const device = this.devices.get(machineId);
+    if (enabled) await device.zk.enableDevice();
+    else await device.zk.disableDevice();
   }
 
   /**

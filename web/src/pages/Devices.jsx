@@ -1,310 +1,301 @@
-import { todayISO } from '../lib/format';
-import { useState, useMemo } from 'react';
-import { usePersistentState } from '../lib/usePersistentState';
-import { Search, Plus, Download, Trash2, RefreshCw, Upload } from 'lucide-react';
-import { Topbar } from '../components/layout/Topbar';
-import { Button } from '../components/ui/Button';
-import { Dropdown } from '../components/ui/Dropdown';
+import { useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Button, IconButton } from '../components/ui/Button';
+import { Icon } from '../components/ui/Icon';
+import { Tag } from '../components/ui/Tag';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { DeviceGrid } from '../components/devices/DeviceGrid';
 import { DeviceFormModal } from '../components/devices/DeviceFormModal';
 import BackupUploadModal from '../components/devices/BackupUploadModal';
+import { SyncAttendanceModal } from '../components/attendance/SyncAttendanceModal';
+import { EmployeeDeviceSyncModal } from '../components/employees/EmployeeDeviceSyncModal';
+import { usePageChrome, useMediaQuery } from '../components/layout/ShellContext';
+import { ONLINE } from '../components/layout/useShellData';
 import { api, CK, invalidate } from '../lib/api';
 import { useQuery } from '../lib/useQuery';
-import { toCSV, downloadCSV } from '../lib/csv';
+import { springBouncy, springSoft, rowDelay } from '../lib/motion';
+import { relativeTime, todayISO } from '../lib/format';
 
-const SORT_OPTIONS = [
-  { value: 'name', label: 'Name (A–Z)' },
-  { value: 'recent', label: 'Last seen (recent first)' },
-  { value: 'health', label: 'Health status' },
-];
+// Devices (Figma "Devices"): list of fingerprint devices on the left, the selected one on the right.
 
-const HEALTH_RANK = { Active: 0, 'Recently Active': 1, 'Inactive (<24h)': 2, 'Offline (>24h)': 3, 'Never Connected': 4 };
+const hm = (t) => (t ? String(t).slice(0, 5) : null);
+const clock = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const whenLabel = (iso) => {
+  const d = new Date(iso);
+  const today = todayISO();
+  const iso10 = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (iso10 === today) return clock(iso);
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  const yIso = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  return iso10 === yIso ? `Yesterday ${clock(iso)}` : `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} ${clock(iso)}`;
+};
 
-const EXPORT_COLUMNS = [
-  { label: 'machine_id', value: (d) => d.machine_id },
-  { label: 'name', value: (d) => d.name },
-  { label: 'ip_address', value: (d) => d.ip_address },
-  { label: 'port', value: (d) => d.port },
-  { label: 'device_group', value: (d) => d.device_group },
-  { label: 'model', value: (d) => d.model },
-  { label: 'health_status', value: (d) => d.health_status },
-  { label: 'status', value: (d) => (d.is_active ? 'active' : 'inactive') },
-];
+const ACTION = {
+  sync_attendance: ['refresh', 'Sync'], sync: ['refresh', 'Sync'], export_attlog: ['database', 'Downloaded log'],
+  sync_users: ['customers', 'Read users'], add_user: ['user-plus', 'Enrolled user'], delete_user: ['user-minus', 'Removed user'],
+  clear_logs: ['trash', 'Cleared log'], restart: ['power', 'Restart'], sync_time: ['recent', 'Set device time'], get_info: ['info', 'Read device info'],
+  backup_upload: ['upload', 'Backup upload'], startup_catchup: ['refresh', 'Catch-up after restart'],
+  manual_sync: ['refresh', 'Manual sync'], recompute: ['calculator', 'Recalculated days'],
+};
 
-export default function Devices() {
-  const [selected, setSelected] = useState(new Set());
+function healthOf(d) {
+  if (d.is_active === false) return { text: 'Inactive', tone: 'neutral' };
+  if (ONLINE.has(d.health_status)) return { text: 'Online', tone: 'success' };
+  if (!d.last_seen) return { text: 'Never connected', tone: 'neutral' };
+  return { text: 'Offline', tone: 'danger' };
+}
 
-  const [search, setSearch] = usePersistentState('devices:search', '');
-  const [group, setGroup] = usePersistentState('devices:group', '');
-  const [health, setHealth] = usePersistentState('devices:health', '');
-  const [sortBy, setSortBy] = usePersistentState('devices:sortBy', 'name');
-
-  const [formTarget, setFormTarget] = useState(undefined);
-  const [showBackupModal, setShowBackupModal] = useState(false);
-  const [confirmTarget, setConfirmTarget] = useState(null);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState(null);
-
-  // Cached queries
-  const { data: devRaw, loading: devLoading, refetch: refetchDev } = useQuery(CK.devices, () => api.getDevices(), { ttl: 5 * 60_000 });
-  const { data: healthRaw, loading: healthLoading, refetch: refetchHealth } = useQuery(CK.deviceHealth, () => api.getDeviceHealth(), { ttl: 45_000 });
-
-  const loading = devLoading || healthLoading;
-  
-  const devices = useMemo(() => {
-    const dList = devRaw?.data ?? devRaw ?? [];
-    const hList = healthRaw?.data ?? healthRaw ?? [];
-    const healthMap = Object.fromEntries(hList.map((h) => [h.id, h]));
-    return dList.map((d) => ({
-      ...d,
-      health_status: healthMap[d.id]?.health_status || 'Never Connected',
-    }));
-  }, [devRaw, healthRaw]);
-
-  const reload = () => { refetchDev(); refetchHealth(); };
-
-  const groups = useMemo(
-    () => [...new Set(devices.map((d) => d.device_group).filter(Boolean))].sort(),
-    [devices]
+function Kpi({ label, icon, value, sub, tone = 'text-text', index, compact }) {
+  return (
+    <div style={rowDelay(index, 50)} className="lift animate-rise flex flex-col gap-1 px-3.5 py-3 rounded-card border border-border bg-surface min-w-0">
+      <div className="flex items-center justify-between text-body text-text-secondary">{label}<Icon name={icon} size={16} /></div>
+      <span key={String(value)} className={`animate-pop inline-block font-semibold tabular-nums truncate ${compact ? 'text-display leading-[34px]' : 'text-display-lg tracking-[-1px]'} ${tone}`}>{value}</span>
+      <span className="text-caption text-text-tertiary truncate">{sub}</span>
+    </div>
   );
+}
 
-  const filteredSorted = useMemo(() => {
-    let list = devices.filter((d) => {
-      if (search && !d.name.toLowerCase().includes(search.toLowerCase())) return false;
-      if (group && d.device_group !== group) return false;
-      if (health && d.health_status !== health) return false;
-      return true;
-    });
+function DeviceDetail({ device, employees, rules, onCompare, onEdit, onSync }) {
+  const today = todayISO();
+  const { data: usersRes } = useQuery(`device-users:${device.id}`, () => api.getDeviceUsers(device.id), { ttl: 60_000 });
+  const { data: punchRes } = useQuery(`device-punches:${device.id}:${today}`, () => api.getPunches({ device_id: device.id, work_date: today }), { ttl: 30_000 });
+  const { data: histRes } = useQuery(`device-history:${device.id}`, () => api.getSyncHistory({ device_id: device.id, limit: 30 }), { ttl: 30_000 });
+  const { data: cmdRes } = useQuery(`device-commands:${device.id}`, () => api.getDeviceCommands(device.id, 'pending'), { ttl: 15_000 });
+  const [hideBanner, setHideBanner] = useState(false);
 
-    if (sortBy === 'name') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
-    else if (sortBy === 'recent')
-      list = [...list].sort((a, b) => new Date(b.last_seen || 0) - new Date(a.last_seen || 0));
-    else if (sortBy === 'health')
-      list = [...list].sort((a, b) => HEALTH_RANK[a.health_status] - HEALTH_RANK[b.health_status]);
-
-    return list;
-  }, [devices, search, group, health, sortBy]);
-
-  const toggleSelect = (id) =>
-    setSelected((s) => {
-      const next = new Set(s);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-
-  const handleSync = async (device) => {
-    try {
-      await api.queueCommand(device.id, { command_type: 'sync_attendance', priority: 5 });
-    } finally {
-      reload();
-    }
-  };
-
-  const handleRestart = (device) => setConfirmTarget({ type: 'restart', device });
-
-  const confirmRestart = async () => {
-    setWorking(true);
-    try {
-      await api.queueCommand(confirmTarget.device.id, { command_type: 'restart', priority: 8 });
-      setConfirmTarget(null);
-    } finally {
-      setWorking(false);
-      reload();
-    }
-  };
-
-  const handleToggleActive = async (device) => {
-    await api.updateDevice(device.id, { is_active: !device.is_active });
-    invalidate.devices();
-    reload();
-  };
-
-  const handleDelete = async (device) => {
-    setWorking(true);
-    try {
-      await api.deleteDevice(device.id);
-      invalidate.devices();
-      reload();
-      setConfirmTarget(null);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setWorking(true);
-    try {
-      await Promise.allSettled([...selected].map((id) => api.deleteDevice(id)));
-      setSelected(new Set());
-      invalidate.devices();
-      reload();
-      setConfirmTarget(null);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const handleBulkSync = async () => {
-    setWorking(true);
-    try {
-      await Promise.allSettled(
-        [...selected].map((id) => api.queueCommand(id, { command_type: 'sync_attendance', priority: 5 }))
-      );
-      setSelected(new Set());
-      invalidate.devices();
-      reload();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const handleExportAll = () => {
-    downloadCSV(`devices-${todayISO()}.csv`, toCSV(filteredSorted, EXPORT_COLUMNS));
-  };
+  const enrolled = new Set((usersRes?.data || []).map((u) => Number(u.enroll_number)));
+  const assigned = employees.filter((e) => e.is_active !== false && e.primary_device_id === device.id);
+  const missing = usersRes ? assigned.filter((e) => !enrolled.has(Number(e.enroll_number))) : [];
+  const punches = punchRes?.data || [];
+  const lastPunch = punches[0]?.punch_time;
+  const grace = Number.isFinite(Number(rules?.grace_period_minutes)) ? Number(rules.grace_period_minutes) : 15;
+  const lateAfter = device.shift_start ? (() => { const [h, m] = device.shift_start.split(':').map(Number); const t = h * 60 + m + grace; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; })() : null;
+  const h = healthOf(device);
+  const activity = [
+    ...(cmdRes?.data || []).map((c) => ({ id: `c${c.id}`, at: c.created_at, action: c.command_type, message: 'Waiting for the office agent', state: 'Queued' })),
+    ...(histRes?.data || []).map((s) => ({ id: s.id, at: s.created_at, action: s.action, message: s.message || (s.records_count ? `${s.records_count} records` : ''), state: s.status === 'success' ? 'Done' : s.status === 'failed' ? 'Failed' : s.status || 'Done' })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 30);
 
   return (
-    <>
-      <Topbar title="Devices" subtitle={`${devices.length} registered`} onRefresh={reload} refreshing={loading} />
-
-      <div className="flex-1 overflow-y-auto p-7">
-        <div>
-          <div className="flex items-center gap-2.5 mb-5 flex-wrap">
-            <div className="flex items-center gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] w-56">
-              <Search size={14} strokeWidth={1.75} className="text-ink-muted shrink-0" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search devices…"
-                className="bg-transparent text-[13.5px] text-ink placeholder:text-ink-muted focus:outline-none w-full"
-              />
+    <div className="flex-1 min-h-0 overflow-y-auto @container">
+      <div className="px-4 sm:px-6 py-4 flex flex-col gap-4">
+        <header className="flex flex-wrap items-center gap-3">
+          <span className="size-12 rounded-card bg-brand-subtle flex items-center justify-center"><Icon name="device" size={24} /></span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-display font-semibold truncate">{device.name}</h1>
+              <Tag tone={h.tone}>{h.text}</Tag>
             </div>
-
-            <Dropdown
-              value={group}
-              onChange={setGroup}
-              className="w-40"
-              options={[{ value: '', label: 'All groups' }, ...groups.map((g) => ({ value: g, label: g }))]}
-            />
-
-            <Dropdown
-              value={health}
-              onChange={setHealth}
-              className="w-44"
-              options={[
-                { value: '', label: 'Any health' },
-                { value: 'Active', label: 'Active' },
-                { value: 'Recently Active', label: 'Recently Active' },
-                { value: 'Inactive (<24h)', label: 'Inactive (<24h)' },
-                { value: 'Offline (>24h)', label: 'Offline (>24h)' },
-                { value: 'Never Connected', label: 'Never Connected' },
-              ]}
-            />
-
-            <Dropdown value={sortBy} onChange={setSortBy} className="w-52" options={SORT_OPTIONS} />
-
-            <div className="ml-auto flex items-center gap-2">
-              <Button variant="secondary" icon={Upload} onClick={() => setShowBackupModal(true)}>
-                Upload Backup (.dat)
-              </Button>
-              <Button variant="secondary" icon={Download} onClick={handleExportAll}>
-                Export
-              </Button>
-              <Button variant="primary" icon={Plus} onClick={() => setFormTarget(null)}>
-                Add device
-              </Button>
+            <div className="text-body text-text-secondary truncate">
+              {[device.model || 'ZKTeco', `Machine #${device.machine_id}`, `${device.ip_address}${device.port ? ` : ${device.port}` : ''}`, device.device_group].filter(Boolean).join(' · ')}
             </div>
           </div>
+          <div className="flex items-center gap-2">
+            <Button icon="edit" onClick={onEdit}>Edit</Button>
+            <Button variant="primary" icon="refresh" onClick={onSync} disabled={device.is_active === false}>Sync now</Button>
+          </div>
+        </header>
 
-          {selected.size > 0 && (
-            <div
-              className="flex items-center gap-3 mb-4 px-4 py-2.5 rounded-control bg-sage-soft">
-              <span className="text-[13px] font-medium text-sage">{selected.size} selected</span>
-              <button
-                onClick={handleBulkSync}
-                disabled={working}
-                className="text-[12.5px] font-medium text-ink hover:text-sage transition-colors flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <RefreshCw size={13} strokeWidth={2} /> Sync selected
-              </button>
-              <button
-                onClick={() => setConfirmTarget({ type: 'bulk-delete' })}
-                className="text-[12.5px] font-medium text-mauve hover:opacity-75 transition-opacity flex items-center gap-1.5"
-              >
-                <Trash2 size={13} strokeWidth={2} /> Delete selected
-              </button>
-              <button
-                onClick={() => setSelected(new Set())}
-                className="ml-auto text-[12.5px] text-ink-muted hover:text-ink transition-colors"
-              >
-                Clear
-              </button>
+        <div className="grid grid-cols-2 @3xl:grid-cols-4 gap-3">
+          <Kpi index={0} label="Users on device" icon="fingerprint" value={usersRes ? enrolled.size : '—'}
+            sub={!usersRes ? 'reading…' : missing.length ? `${missing.length} employee${missing.length === 1 ? '' : 's'} not enrolled` : 'everyone assigned is enrolled'} />
+          <Kpi index={1} label="Punches today" icon="punch-in" value={punchRes ? punches.length : '—'} sub={lastPunch ? `last at ${clock(lastPunch)}` : 'none yet today'} />
+          <Kpi index={2} label="Last sync" icon="refresh" value={device.last_seen ? relativeTime(device.last_seen) : 'Never'}
+            tone={h.tone === 'success' ? 'text-success' : h.tone === 'danger' ? 'text-danger' : 'text-text'} sub="every 5 min automatically" />
+          <Kpi index={3} compact label="Shift" icon="shift" value={device.shift_start ? `${hm(device.shift_start)} – ${hm(device.shift_end) || '…'}` : '—'}
+            sub={lateAfter ? `late after ${lateAfter}` : 'uses the company default'} />
+        </div>
+
+        <AnimatePresence>
+          {missing.length > 0 && !hideBanner && (
+            <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={springSoft}
+              className="flex items-start gap-3 px-4 py-3 rounded-card border border-[#f0dfb4] bg-warning-bg">
+              <Icon name="warning" size={20} className="text-warning" />
+              <div className="flex-1 min-w-0">
+                <div className="text-body font-semibold text-warning">{missing.length} employee{missing.length === 1 ? ' is' : 's are'} not on this device</div>
+                <div className="text-caption text-text-secondary truncate">
+                  {missing.slice(0, 2).map((e) => e.name).join(', ')}{missing.length > 2 ? ` and ${missing.length - 2} more` : ''} can’t punch here until enrolled.
+                </div>
+              </div>
+              <button type="button" className="text-body font-medium text-link hover:underline whitespace-nowrap" onClick={onCompare}>Compare users</button>
+              <IconButton icon="close" size={24} title="Hide" onClick={() => setHideBanner(true)} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <section className="rounded-card border border-border bg-surface overflow-hidden">
+          <div className="flex items-center px-4 py-3 border-b border-border">
+            <h2 className="text-title-lg font-semibold">Sync activity</h2>
+            <span className="ml-auto text-caption text-text-tertiary">latest {activity.length}</span>
+          </div>
+          {!histRes && <div className="p-4"><div className="h-24 rounded bg-hover animate-pulse" /></div>}
+          {histRes && !activity.length && <div className="px-4 py-10 text-center text-body text-text-tertiary">No activity recorded for this device yet</div>}
+          {activity.map((a, i) => {
+            const [icon, label] = ACTION[a.action] || ['activity', String(a.action || '').replace(/_/g, ' ')];
+            const tone = a.state === 'Done' ? 'success' : a.state === 'Failed' ? 'danger' : a.state === 'Queued' ? 'info' : 'warning';
+            return (
+              <div key={a.id} style={rowDelay(i, 25)} className="animate-rise grid grid-cols-[96px_20px_1fr_auto] @3xl:grid-cols-[120px_20px_180px_1fr_auto] items-center gap-3 px-4 py-2.5 border-b border-border last:border-b-0">
+                <span className="text-body text-text-secondary tabular-nums">{whenLabel(a.at)}</span>
+                <Icon name={icon} size={16} />
+                <span className="text-body font-medium truncate">{label}</span>
+                <span className="hidden @3xl:block text-body text-text-secondary truncate" title={a.message}>{a.message}</span>
+                <Tag tone={tone}>{a.state}</Tag>
+              </div>
+            );
+          })}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default function Devices() {
+  const wide = useMediaQuery('(min-width: 1100px)');
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const [paneOpen, setPaneOpen] = useState(false);
+  const [formTarget, setFormTarget] = useState(undefined); // null = new device
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [syncDialog, setSyncDialog] = useState(null); // { mode, deviceId }
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [confirm, setConfirm] = useState(null); // 'restart' | 'delete'
+  const [working, setWorking] = useState(false);
+
+  const { data: devRaw, loading, refetch: refetchDev } = useQuery(CK.devices, () => api.getDevices(), { ttl: 5 * 60_000 });
+  const { data: healthRaw, refetch: refetchHealth } = useQuery(CK.deviceHealth, () => api.getDeviceHealth(), { ttl: 45_000 });
+  const { data: empRaw } = useQuery(CK.employees, () => api.getEmployees(), { ttl: 5 * 60_000 });
+  const { data: rulesRes } = useQuery(CK.settings, () => api.getAttendanceRules(), { ttl: 5 * 60_000 });
+  const employees = empRaw?.data || [];
+
+  const devices = useMemo(() => {
+    const health = Object.fromEntries((healthRaw?.data || []).map((x) => [x.id, x]));
+    return (devRaw?.data || []).map((d) => ({ ...d, health_status: health[d.id]?.health_status || 'Never Connected', last_seen: health[d.id]?.last_seen ?? d.last_seen }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [devRaw, healthRaw]);
+  const list = devices.filter((d) => !search.trim() || `${d.name} ${d.ip_address} ${d.device_group || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const selected = list.find((d) => d.id === selectedId) || (wide ? list[0] : null) || null;
+  const online = devices.filter((d) => d.is_active !== false && ONLINE.has(d.health_status)).length;
+  const reload = () => { invalidate.devices(); refetchDev(); refetchHealth(); };
+
+  const queue = async (device, command_type, done, priority = 5) => {
+    setWorking(true);
+    try { await api.queueCommand(device.id, { command_type, priority }); toast.success(done); reload(); } catch (e) { toast.error(e.message); } finally { setWorking(false); setConfirm(null); }
+  };
+  const syncNow = (d) => queue(d, 'sync_attendance', `${d.name}: sync queued — new punches arrive in a moment`);
+  const setTime = (d) => queue(d, 'sync_time', `${d.name}: clock will be set to this computer’s time`);
+  const restart = (d) => queue(d, 'restart', `${d.name}: restart queued`, 8);
+  const toggleActive = async (d) => {
+    try { await api.updateDevice(d.id, { is_active: d.is_active === false }); toast.success(d.is_active === false ? `${d.name} activated` : `${d.name} deactivated — it won’t be synced`); reload(); } catch (e) { toast.error(e.message); }
+  };
+  const remove = async (d) => {
+    setWorking(true);
+    try { await api.deleteDevice(d.id); toast.success(`${d.name} removed`); setSelectedId(null); reload(); } catch (e) { toast.error(e.message); } finally { setWorking(false); setConfirm(null); }
+  };
+
+  const sel = selected;
+  usePageChrome({
+    status: `${devices.length} device${devices.length === 1 ? '' : 's'} · ${online} online`,
+    busy: working || loading,
+    groups: [
+      { label: 'Device', items: [
+        { label: 'Add device', icon: 'plus', onClick: () => setFormTarget(null) },
+        { label: 'Edit', icon: 'edit', size: 'small', disabled: !sel, onClick: () => setFormTarget(sel) },
+        { label: sel?.is_active === false ? 'Activate' : 'Deactivate', icon: 'power', size: 'small', disabled: !sel, onClick: () => toggleActive(sel), title: 'A deactivated device is not synced' },
+        { label: 'Remove', icon: 'trash', size: 'small', disabled: !sel, onClick: () => setConfirm('delete') },
+      ] },
+      { label: 'Sync', items: [
+        { label: 'Sync now', icon: 'refresh', primary: true, disabled: !sel || sel.is_active === false, onClick: () => syncNow(sel) },
+        { label: 'Set device time', icon: 'recent', size: 'small', disabled: !sel || sel.is_active === false, onClick: () => setTime(sel) },
+        { label: 'Restart', icon: 'power', size: 'small', disabled: !sel || sel.is_active === false, onClick: () => setConfirm('restart') },
+      ] },
+      { label: 'Users', items: [{ label: 'Compare users', icon: 'fingerprint', onClick: () => setCompareOpen(true), title: 'Who is on the device, who is missing' }] },
+      { label: 'Backup', items: [
+        { label: 'Upload backup', icon: 'upload', onClick: () => setBackupOpen(true), title: 'Import punches from a USB backup file' },
+        { label: 'Download log', icon: 'database', size: 'small', disabled: !sel, onClick: () => setSyncDialog({ mode: 'download', deviceId: sel ? String(sel.id) : 'all' }), title: 'Pull the raw punch log off the device' },
+      ] },
+    ],
+  });
+
+  const showList = wide || !paneOpen;
+  const showPane = wide || paneOpen;
+
+  return (
+    <div className="flex-1 flex min-h-0">
+      {showList && (
+        <div className={`flex flex-col min-h-0 border-r border-border ${wide ? 'w-[340px] shrink-0' : 'flex-1'}`}>
+          <div className="px-3 pt-3 pb-2 flex flex-col gap-2 border-b border-border">
+            <div className="flex items-baseline justify-between px-1">
+              <h2 className="text-title-lg font-semibold">Devices</h2>
+              <span className="text-caption text-text-tertiary">{online} of {devices.length} online</span>
+            </div>
+            <label className="flex items-center gap-1.5 h-7 px-2 rounded-control bg-input focus-within:ring-1 focus-within:ring-brand">
+              <Icon name="search" size={16} className="text-text-secondary" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find device"
+                className="flex-1 min-w-0 bg-transparent outline-none text-body placeholder:text-text-tertiary" />
+            </label>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {loading && !devices.length && <div className="p-3"><div className="h-14 rounded bg-hover animate-pulse" /></div>}
+            {!loading && !devices.length && (
+              <div className="px-6 py-14 text-center flex flex-col items-center gap-3">
+                <Icon name="device" size={24} />
+                <div className="text-title font-semibold">No devices yet</div>
+                <div className="text-body text-text-secondary">Add your fingerprint device with its IP address — the office agent connects to it.</div>
+                <Button variant="primary" icon="plus" onClick={() => setFormTarget(null)}>Add device</Button>
+              </div>
+            )}
+            {list.map((d, i) => {
+              const h = healthOf(d);
+              const active = sel?.id === d.id;
+              return (
+                <button key={d.id} type="button" style={rowDelay(i, 40)} onClick={() => { setSelectedId(d.id); if (!wide) setPaneOpen(true); }}
+                  className={`animate-rise relative w-full flex items-center gap-3 px-4 py-3 text-left border-b border-border ${active ? 'bg-selected' : 'hover:bg-subtle'}`}>
+                  {active && <motion.span layoutId="device-active" transition={springBouncy} className="absolute left-0 inset-y-0 w-[3px] bg-brand" />}
+                  <Icon name="device" size={20} />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-body font-semibold truncate">{d.name}</span>
+                    <span className="block text-caption text-text-tertiary truncate">{d.ip_address} · {d.last_seen ? `synced ${relativeTime(d.last_seen)}` : 'waiting for first sync'}</span>
+                  </span>
+                  <Tag tone={h.tone}>{h.text}</Tag>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {showPane && (
+        <div className="flex-1 min-w-0 flex flex-col">
+          {!wide && sel && (
+            <div className="flex items-center gap-2 px-3 h-11 border-b border-border">
+              <IconButton icon="back" onClick={() => setPaneOpen(false)} title="Back to the list" />
+              <span className="text-body text-text-secondary">All devices</span>
             </div>
           )}
-
-          {error && (
-            <div className="mb-4 px-4 py-3 rounded-control bg-mauve-soft text-[13px] text-mauve">{error}</div>
+          {sel ? (
+            <motion.div key={sel.id} className="flex-1 min-h-0 flex" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={springSoft}>
+              <DeviceDetail device={sel} employees={employees} rules={rulesRes?.data}
+                onCompare={() => setCompareOpen(true)} onEdit={() => setFormTarget(sel)} onSync={() => syncNow(sel)} />
+            </motion.div>
+          ) : (
+            <div className="flex-1 flex items-center justify-center bg-app text-body text-text-tertiary">{loading ? 'Loading…' : 'Select a device'}</div>
           )}
-
-          <DeviceGrid
-            devices={filteredSorted}
-            loading={loading}
-            selected={selected}
-            onToggleSelect={toggleSelect}
-            onEdit={(device) => setFormTarget(device)}
-            onToggleActive={handleToggleActive}
-            onDelete={(device) => setConfirmTarget({ type: 'delete', device })}
-            onSync={handleSync}
-            onRestart={handleRestart}
-          />
         </div>
-      </div>
+      )}
 
-      <DeviceFormModal
-        open={formTarget !== undefined}
-        onClose={() => setFormTarget(undefined)}
-        device={formTarget}
-        onSaved={() => { invalidate.devices(); reload(); }}
-      />
-
-      <BackupUploadModal
-        isOpen={showBackupModal}
-        onClose={() => setShowBackupModal(false)}
-        devices={devices}
-        onSuccess={() => { reload(); }}
-      />
-
-      <ConfirmDialog
-        open={confirmTarget?.type === 'restart'}
-        onClose={() => setConfirmTarget(null)}
-        title="Restart device?"
-        message={`This will queue a restart command for ${confirmTarget?.device?.name}. The device will briefly go offline once it picks up the command.`}
-        confirmLabel="Restart"
-        danger
-        loading={working}
-        onConfirm={confirmRestart}
-      />
-
-      <ConfirmDialog
-        open={confirmTarget?.type === 'delete' || confirmTarget?.type === 'bulk-delete'}
-        onClose={() => setConfirmTarget(null)}
-        title={confirmTarget?.type === 'bulk-delete' ? 'Delete selected devices?' : 'Delete device?'}
-        message={
-          confirmTarget?.type === 'bulk-delete'
-            ? `This will remove ${selected.size} device${selected.size === 1 ? '' : 's'}. This can be reversed by a database admin, but not from this screen.`
-            : `This will remove ${confirmTarget?.device?.name}. This can be reversed by a database admin, but not from this screen.`
-        }
-        confirmLabel="Delete"
-        danger
-        loading={working}
-        onConfirm={() => (confirmTarget?.type === 'bulk-delete' ? handleBulkDelete() : handleDelete(confirmTarget.device))}
-      />
-    </>
+      <DeviceFormModal open={formTarget !== undefined} onClose={() => setFormTarget(undefined)} device={formTarget} onSaved={reload} />
+      <BackupUploadModal isOpen={backupOpen} onClose={() => setBackupOpen(false)} devices={devices} onSuccess={reload} />
+      <EmployeeDeviceSyncModal open={compareOpen} onClose={() => setCompareOpen(false)} devices={devices} onChanged={reload} />
+      {syncDialog && (
+        <SyncAttendanceModal key={`${syncDialog.mode}-${syncDialog.deviceId}`} isOpen onClose={() => setSyncDialog(null)} devices={devices}
+          initialMode={syncDialog.mode} initialDevice={syncDialog.deviceId} onDone={reload} />
+      )}
+      <ConfirmDialog open={confirm === 'restart'} onClose={() => setConfirm(null)} title={`Restart ${sel?.name}?`}
+        message="The device reboots and nobody can punch for about a minute. Punches already on it are kept."
+        confirmLabel="Restart" loading={working} onConfirm={() => restart(sel)} />
+      <ConfirmDialog open={confirm === 'delete'} onClose={() => setConfirm(null)} title={`Remove ${sel?.name}?`}
+        message="It is removed from this app and no longer synced. Punches already imported are kept. To pause it instead, edit it and switch it off."
+        confirmLabel="Remove" danger loading={working} onConfirm={() => remove(sel)} />
+    </div>
   );
 }

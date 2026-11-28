@@ -2,6 +2,19 @@ const { supabase } = require('../config/supabase');
 const { monthBounds, localDateStr, addDays, weekendSet, normaliseStatus, fetchAll } = require('../utils/attendance-utils');
 const { computeEmployeePayroll, salaryForMonth } = require('../services/payroll-calc');
 const { loadLeaves, leaveDaysFor } = require('../services/company-leaves');
+const { buildPayslipPatch } = require('../services/payslip-edit');
+
+// Compute and finalise for the same month run one at a time, so a compute can never
+// overwrite a slip that was finalised while it was running (single API process).
+const monthLocks = new Map();
+function withMonthLock(month, fn) {
+  const key = String(month || '').slice(0, 7);
+  const run = (monthLocks.get(key) || Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  monthLocks.set(key, tail);
+  tail.then(() => { if (monthLocks.get(key) === tail) monthLocks.delete(key); });
+  return run;
+}
 
 // Normalize "YYYY-MM" or "YYYY-MM-DD" to a full "YYYY-MM-01" date string
 function normalizeMonth(month) {
@@ -92,7 +105,8 @@ exports.getEmployeePayroll = async (req, res) => {
 // - Slips edited by hand are kept unless their employee id is listed in `reset_ids`.
 // - `employee_ids` limits the run to those employees (used by "Reset to calculated").
 // - dry_run: true returns the computed rows without writing anything.
-exports.computePayroll = async (req, res) => {
+exports.computePayroll = (req, res) => withMonthLock(req.body?.month, () => computePayrollNow(req, res));
+async function computePayrollNow(req, res) {
   try {
     const { month, dry_run, reset_ids = [], employee_ids = null } = req.body;
     const resetSet = new Set(reset_ids.map(String));
@@ -165,7 +179,9 @@ exports.computePayroll = async (req, res) => {
       if (lockedIds.has(employee.id)) { skipped.locked++; continue; }
       if (editedIds.has(employee.id)) { skipped.edited++; continue; }
 
-      const salary = salaryForMonth(salariesByEmployee[employee.id] || [], bounds);
+      // No salary structure recorded (e.g. added before structures were created): use the base salary.
+      const salary = salaryForMonth(salariesByEmployee[employee.id] || [], bounds)
+        || (Number(employee.base_salary) > 0 ? { base_salary: Number(employee.base_salary) } : null);
       if (!salary) { skipped.noSalary.push(employee.name || employee.enroll_number); continue; }
 
       const { record, overtimeDays } = computeEmployeePayroll({
@@ -223,7 +239,8 @@ exports.computePayroll = async (req, res) => {
 };
 
 // Finalize payroll
-exports.finalizePayroll = async (req, res) => {
+exports.finalizePayroll = (req, res) => withMonthLock(req.body?.month, () => finalizePayrollNow(req, res));
+async function finalizePayrollNow(req, res) {
   try {
     const { month } = req.body;
 
@@ -239,7 +256,7 @@ exports.finalizePayroll = async (req, res) => {
       .update({
         status: 'finalized',
         locked: true,
-        approved_by: req.user?.name || 'admin',
+        approved_by: req.user?.email || req.user?.id || 'admin',
         approved_at: new Date().toISOString()
       })
       .eq('payroll_month', normalizeMonth(month))
@@ -299,9 +316,6 @@ exports.getSalarySlip = async (req, res) => {
 // Body: any of the numbers below, `extra_lines` [{label, amount}], `notes`, and a required `reason`.
 // Totals are always recalculated here: total earnings = basic earned + overtime + extra lines,
 // net pay = total earnings (no PF / tax). Every changed field is written to payroll_edits.
-const EDITABLE_NUMBERS = ['total_days', 'days_attended', 'days_absent', 'days_half', 'one_day_salary',
-  'base_salary_earned', 'overtime_hours', 'overtime_amount'];
-const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const isMissingTable = (error) => error && (error.code === '42P01' || error.code === 'PGRST205');
 
 async function logEdits(payrollId, changes, reason, user) {
@@ -321,51 +335,9 @@ exports.updatePayroll = async (req, res) => {
     const { data: existing, error: fetchError } = await supabase.from('payroll').select('*').eq('id', id).maybeSingle();
     if (fetchError) throw fetchError;
     if (!existing) return res.status(404).json({ success: false, error: 'Payroll record not found' });
-    if (existing.locked) {
-      return res.status(400).json({ success: false, error: 'This slip is finalised and locked. Unlock it before editing.' });
-    }
-    const reason = String(req.body.reason || '').trim();
-    if (!reason) return res.status(400).json({ success: false, error: 'Please give a reason for the change' });
-
-    const patch = {};
-    for (const key of EDITABLE_NUMBERS) {
-      if (req.body[key] === undefined) continue;
-      const n = Number(req.body[key]);
-      if (!Number.isFinite(n) || n < 0) return res.status(400).json({ success: false, error: `${key} must be a number ≥ 0` });
-      patch[key] = round2(n);
-    }
-    if (req.body.notes !== undefined) patch.notes = String(req.body.notes).slice(0, 4000);
-
-    if (req.body.extra_lines !== undefined) {
-      if (!('extra_lines' in existing)) {
-        return res.status(400).json({ success: false, error: 'Extra payslip lines need database update 008 — run it in Supabase first.' });
-      }
-      const lines = req.body.extra_lines;
-      if (!Array.isArray(lines) || lines.length > 20) return res.status(400).json({ success: false, error: 'extra_lines must be a list (max 20)' });
-      const cleanLines = [];
-      for (const l of lines) {
-        const label = String(l?.label || '').trim().slice(0, 60);
-        const amount = Number(l?.amount);
-        if (!label || !Number.isFinite(amount)) return res.status(400).json({ success: false, error: 'Each extra line needs a label and an amount' });
-        cleanLines.push({ label, amount: round2(amount) });
-      }
-      patch.extra_lines = cleanLines;
-    }
-    if (!Object.keys(patch).length) return res.status(400).json({ success: false, error: 'Nothing to change' });
-
-    const merged = { ...existing, ...patch };
-    const extras = (merged.extra_lines || []).reduce((sum, l) => sum + Number(l.amount || 0), 0);
-    const totalEarnings = round2(Number(merged.base_salary_earned || 0) + Number(merged.overtime_amount || 0) + extras);
-    if (totalEarnings < 0) return res.status(400).json({ success: false, error: 'Net pay can’t be below zero' });
-    patch.total_earnings = totalEarnings;
-    patch.total_deductions = 0;
-    patch.net_pay = totalEarnings;
-    if ('is_edited' in existing) patch.is_edited = true;
-
-    const same = (a, b) => (typeof b === 'number' ? Number(a) === b : JSON.stringify(a ?? null) === JSON.stringify(b ?? null));
-    const changes = Object.keys(patch)
-      .filter((k) => !['is_edited', 'total_deductions'].includes(k) && !same(existing[k], patch[k]))
-      .map((k) => [k, existing[k], patch[k]]);
+    const result = buildPayslipPatch(existing, req.body);
+    if (result.error) return res.status(400).json({ success: false, error: result.error });
+    const { patch, changes, reason } = result;
 
     const { data, error } = await supabase.from('payroll').update(patch).eq('id', id).select().single();
     if (error) throw error;
@@ -411,6 +383,9 @@ exports.resetPayroll = async (req, res) => {
       }, fakeRes);
     });
     if (result.status >= 400 || !result.body.success) return res.status(result.status || 500).json(result.body);
+    if (!result.body.count) {
+      return res.status(400).json({ success: false, error: 'This slip could not be recalculated (employee inactive, no salary, or slip finalised).' });
+    }
     await logEdits(slip.id, [['reset', 'edited', 'calculated']], String(req.body?.reason || 'Reset to calculated'), req.user);
     res.json({ success: true, data: result.body.data?.[0] || null });
   } catch (err) {
@@ -420,6 +395,26 @@ exports.resetPayroll = async (req, res) => {
 
 
 // Unlock a single finalized payroll record (revert to draft)
+// Finalise one slip. POST /api/payroll/:id/finalize — same month lock as compute, so a
+// running compute can never overwrite it.
+exports.finalizeOne = async (req, res) => {
+  try {
+    const { data: slip, error } = await supabase.from('payroll').select('id, payroll_month, status, locked').eq('id', req.params.id).maybeSingle();
+    if (error) throw error;
+    if (!slip) return res.status(404).json({ success: false, error: 'Payroll record not found' });
+    if (slip.locked || slip.status === 'finalized') return res.status(400).json({ success: false, error: 'This slip is already finalised' });
+    await withMonthLock(String(slip.payroll_month).slice(0, 7), async () => {
+      const { data, error: upErr } = await supabase.from('payroll')
+        .update({ status: 'finalized', locked: true, approved_by: req.user?.email || req.user?.id || 'admin', approved_at: new Date().toISOString() })
+        .eq('id', slip.id).eq('status', 'draft').select().single();
+      if (upErr) throw upErr;
+      res.json({ success: true, data });
+    });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ success: false, error: err.message });
+  }
+};
+
 exports.unlockPayroll = async (req, res) => {
   try {
     const { id } = req.params;

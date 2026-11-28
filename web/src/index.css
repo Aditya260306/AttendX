@@ -1,28 +1,82 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
 
+/*
+ * BSIPL Workspace tokens (Figma file "BSIPL Attendance — Redesign" → Foundations).
+ * Figma look: flat white surfaces on a light grey canvas, hairline borders, one blue accent.
+ *
+ * The older token names (paper, ink, sage, mauve…) are kept as aliases of the BSIPL values so
+ * pages that haven't been ported to the new layout yet already use the new colours.
+ */
 @theme {
-  --font-serif: "Fraunces", "Iowan Old Style", serif;
-  --font-sans: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-serif: var(--font-sans);
 
-  /* ---- Light surfaces ---- */
-  --color-paper: #fbfaf7;
-  --color-surface: rgba(255, 255, 255, 0.72);
+  /* Backgrounds */
+  --color-app: #f5f5f5;          /* bg/app — the canvas behind panels */
+  --color-surface: #ffffff;      /* bg/surface */
+  --color-subtle: #fafafa;       /* bg/subtle — table headers */
+  --color-input: #f5f5f5;        /* bg/input */
+  --color-hover: #f0f0f0;
+  --color-pressed: #ededed;      /* bg/pressed */
+  --color-selected: #e5f4ff;     /* bg/selected */
+
+  /* Text */
+  --color-text: #1e1e1e;         /* text/primary */
+  --color-text-secondary: #757575;
+  --color-text-tertiary: #8c8c8c;
+  --color-text-disabled: #b3b3b3;
+  --color-link: #0a6fc2;
+
+  /* Brand */
+  --color-brand: #0d99ff;
+  --color-brand-hover: #0b8ae6;
+  --color-brand-subtle: #e5f4ff;
+
+  /* Borders */
+  --color-border: #e6e6e6;
+  --color-border-strong: #d9d9d9;
+
+  /* Status */
+  --color-success: #1e8e55;
+  --color-success-bg: #eef8f2;
+  --color-warning: #946510;
+  --color-warning-bg: #fbf5e6;
+  --color-danger: #c4412b;
+  --color-danger-bg: #fcf0ee;
+  --color-info: #1a6fb5;
+  --color-info-bg: #edf5fc;
+
+  /* Aliases used by pages not yet ported */
+  --color-paper: var(--color-app);
   --color-surface-solid: #ffffff;
-  --color-ink: #17160f;
-  --color-ink-secondary: #5c594e;
-  --color-ink-muted: #8b8779;
-  --color-hairline: rgba(23, 22, 15, 0.09);
-  --color-hairline-strong: rgba(23, 22, 15, 0.14);
+  --color-ink: var(--color-text);
+  --color-ink-secondary: var(--color-text-secondary);
+  --color-ink-muted: var(--color-text-tertiary);
+  --color-hairline: var(--color-border);
+  --color-hairline-strong: var(--color-border-strong);
+  --color-sage: var(--color-brand);
+  --color-sage-soft: var(--color-brand-subtle);
+  --color-mauve: var(--color-danger);
+  --color-mauve-soft: var(--color-danger-bg);
 
-  /* ---- The two-note accent system (validated) ---- */
-  --color-sage: #4f8e4a;
-  --color-sage-soft: #e4efe1;
-  --color-mauve: #ad6690;
-  --color-mauve-soft: #f3e5ec;
-
-  --radius-card: 22px;
-  --radius-control: 12px;
+  --radius-card: 8px;
+  --radius-control: 6px;
   --radius-pill: 999px;
+
+  /* Type scale (Inter): Body 11/16 · Title 13/20 · Display 20/28 · Display Large 28/34 */
+  --text-caption: 10px;
+  --text-caption--line-height: 16px;
+  --text-body: 11px;
+  --text-body--line-height: 16px;
+  --text-title: 13px;
+  --text-title--line-height: 20px;
+  --text-title-lg: 16px;
+  --text-title-lg--line-height: 24px;
+  --text-display: 20px;
+  --text-display--line-height: 28px;
+  --text-display-lg: 28px;
+  --text-display-lg--line-height: 34px;
 }
 
 @layer base {
@@ -31,19 +85,33 @@
   }
 
   * {
-    border-color: var(--color-hairline);
+    border-color: var(--color-border);
   }
 
   body {
     margin: 0;
-    background: var(--color-paper);
-    color: var(--color-ink);
+    background: var(--color-app);
+    color: var(--color-text);
     font-family: var(--font-sans);
+    font-size: 11px;
+    line-height: 16px;
     -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss01";
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--color-sage) 25%, transparent);
+    background: color-mix(in oklab, var(--color-brand) 25%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 1px;
+  }
+
+  /* Thin, quiet scrollbars like Figma / Office */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #cfcfcf transparent;
   }
 }
 
@@ -55,4 +123,75 @@
   .glass {
     background: var(--color-surface-solid);
   }
+
+  /* Desktop app (Electron): the title bar drags the window; controls inside it must not. */
+  .app-drag {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}
+
+/* Printing a page prints only the page, never the app frame. */
+@media print {
+  [data-shell-chrome] { display: none !important; }
+  html, body, #root { height: auto; background: #fff; }
+  .h-screen { height: auto !important; overflow: visible !important; }
+  .overflow-y-auto, .overflow-hidden { overflow: visible !important; }
+}
+
+/* ── Motion ────────────────────────────────────────────────────────────────
+ * Subtle springs. --ease-spring overshoots a little (bouncy); --ease-out settles softly.
+ * Unlayered on purpose: these win over Tailwind's transition-* utilities, so every control
+ * gets the same press feel without editing each component. */
+:root {
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button, a, [role="tab"], [role="menuitem"], [role="option"] {
+  transition-property: transform, background-color, color, border-color, box-shadow, opacity;
+  transition-duration: 220ms, 140ms, 140ms, 140ms, 180ms, 140ms;
+  transition-timing-function: var(--ease-spring), ease, ease, ease, var(--ease-out-soft), ease;
+}
+button:not(:disabled):active, [role="tab"]:active { transform: scale(0.96); }
+
+/* Cards that respond to hover */
+.lift { transition: transform 260ms var(--ease-spring), box-shadow 220ms var(--ease-out-soft), border-color 140ms ease; }
+.lift:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.07); }
+.lift:active { transform: translateY(0) scale(0.985); }
+
+/* Grid chips grow slightly under the pointer */
+.chip-hover { transition: transform 200ms var(--ease-spring), box-shadow 160ms ease; }
+.chip-hover:hover { transform: scale(1.14); }
+
+@keyframes pop {
+  0% { transform: scale(0.6); opacity: 0.4; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes soft-ping {
+  0% { box-shadow: 0 0 0 0 currentColor; }
+  70%, 100% { box-shadow: 0 0 0 5px transparent; }
+}
+.animate-pop { animation: pop 360ms var(--ease-spring) both; }
+.animate-rise { animation: rise 420ms var(--ease-out-soft) both; }
+.animate-fade { animation: fade 260ms ease both; }
+.animate-ping-soft { animation: soft-ping 1.8s ease-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  button:not(:disabled):active, .lift:hover, .chip-hover:hover { transform: none; }
 }

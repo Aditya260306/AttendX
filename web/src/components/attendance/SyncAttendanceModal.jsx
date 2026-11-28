@@ -13,10 +13,10 @@ import { api } from '../../lib/api';
 // "sync"      — queue a command for the agent to re-pull logs from the physical machine
 // "download"  — download the raw punch log (attlog) as a CSV / ZKTeco .dat file
 
-export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone }) {
+export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, initialMode = 'recompute', initialDevice = 'all' }) {
   const [range, setRange]     = useState(() => monthBounds(currentMonth()));
-  const [deviceId, setDeviceId] = useState('all');
-  const [mode, setMode]       = useState('recompute'); // 'recompute' | 'sync' | 'download'
+  const [deviceId, setDeviceId] = useState(initialDevice);
+  const [mode, setMode]       = useState(initialMode); // 'recompute' | 'sync' | 'download'
   const [fileFormat, setFileFormat] = useState('csv'); // 'csv' | 'dat'
   const [loading, setLoading] = useState(false);
 
