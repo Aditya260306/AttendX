@@ -367,7 +367,7 @@ export default function Payroll() {
 
       <Menu {...slipMenu.menuProps} />
       <ConfirmDialog open={confirm === 'compute'} onClose={() => setConfirm(null)} title={`Compute ${shortMonth(month)} payroll?`}
-        message="Draft slips are recalculated from attendance and salaries. Finalised and hand-edited slips are left as they are."
+        message="Recalculate draft slips using current salaries and attendance. This replaces manual changes to calculated fields and notes. Extra pay lines and finalised slips are kept."
         confirmLabel="Compute" loading={working} onConfirm={compute} />
       <ConfirmDialog open={confirm === 'finalize-all'} onClose={() => setConfirm(null)} title={`Finalise ${counts.draft} draft slip${counts.draft === 1 ? '' : 's'}?`}
         message={`Every draft slip for ${longMonth(month)} is locked. Locked slips go into the bank file and are never recalculated. You can unlock one later if needed.`}

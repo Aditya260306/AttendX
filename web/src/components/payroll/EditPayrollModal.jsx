@@ -13,7 +13,7 @@ import { formatCurrency } from '../../lib/format';
  * - Add your own lines: bonus, incentive, arrears… or an adjustment (use a minus amount).
  * - Net pay = basic earned + overtime + extra lines (no PF / tax). The server recalculates it.
  * - A reason is required; every change is kept in the slip's history.
- * - Edited slips are kept when payroll is recomputed, until you press "Reset to calculated".
+ * - Recomputing payroll refreshes calculated fields. "Reset to calculated" also removes extra lines.
  * Locked/finalised slips must be unlocked first.
  */
 const NUM_FIELDS = ['total_days', 'days_attended', 'days_half', 'days_absent', 'one_day_salary',
@@ -213,7 +213,7 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
         {error && <div className="px-4 py-3 rounded-control bg-mauve-soft text-body text-mauve">{error}</div>}
 
         <div className="flex items-center gap-2 pt-1">
-          {row.is_edited && <Button variant="ghost" icon={RotateCcw} onClick={handleReset} disabled={saving}>Reset to calculated</Button>}
+          {(row.is_edited || row.extra_lines?.length > 0) && <Button variant="ghost" icon={RotateCcw} onClick={handleReset} disabled={saving}>Reset to calculated</Button>}
           <div className="flex-1 text-caption text-ink-muted">
             {changedFields.length ? `${changedFields.length} change(s)` : 'No changes yet'}{!reason.trim() && changedFields.length ? ' · add a reason to save' : ''}
           </div>

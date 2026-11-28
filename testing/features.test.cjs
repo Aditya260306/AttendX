@@ -6,16 +6,25 @@ const path = require('node:path');
 
 // ── Stub Supabase before any module that imports it is loaded ──────────────────────
 const tables = {};
+const writes = {};
 function query(table) {
   let single = false;
   let range = null;
+  let result;
   const q = {
     select() { return q; }, eq() { return q; }, neq() { return q; }, gte() { return q; }, lte() { return q; },
     order() { return q; }, limit() { return q; }, or() { return q; },
     maybeSingle() { single = true; return q; },
     range(from, to) { range = [from, to]; return q; },
+    upsert(rows) {
+      writes[table] = rows;
+      result = rows.map((row) => ({ id: `slip-${row.employee_id}`, ...row }));
+      return q;
+    },
+    delete() { result = []; return q; },
+    in() { return q; },
     then(resolve, reject) {
-      let data = tables[table] ?? [];
+      let data = result ?? tables[table] ?? [];
       if (range) data = data.slice(range[0], range[1] + 1);
       if (single) data = data[0] ?? null;
       return Promise.resolve({ data, error: null }).then(resolve, reject);
@@ -30,6 +39,7 @@ const { buildPayslipPatch } = require('../machines/src/services/payslip-edit');
 const { appliesTo, leaveDaysFor } = require('../machines/src/services/company-leaves');
 const { buildRegister } = require('../machines/src/services/register');
 const { recomputeRange } = require('../machines/src/services/attendance-calc');
+const { computePayroll } = require('../machines/src/controllers/payroll.controller');
 const { fetchAll, monthBounds, normaliseStatus } = require('../machines/src/utils/attendance-utils');
 
 test('attendance recalculation applies separate reporting times and late cutoffs', async () => {
@@ -94,6 +104,41 @@ test('payslip edit: extra lines need migration 008', () => {
   const old = slip();
   delete old.extra_lines;
   assert.match(buildPayslipPatch(old, { reason: 'x', extra_lines: [] }).error, /008/);
+});
+
+test('payroll recomputes an older draft with the updated salary and leaves finalised slips locked', async () => {
+  tables.employees = ['draft', 'final', 'locked'].map((id, i) => ({ id, enroll_number: i + 1, is_active: true }));
+  tables.payroll = [
+    slip({ employee_id: 'draft', is_edited: true, extra_lines: [{ label: 'Bonus', amount: 250 }] }),
+    slip({ employee_id: 'final', status: 'finalized' }),
+    slip({ employee_id: 'locked', locked: true }),
+  ];
+  tables.salary_structure = [
+    { employee_id: 'draft', base_salary: 15000, effective_from: '2023-01-01', effective_to: '2024-01-31' },
+    { employee_id: 'draft', base_salary: 24000, effective_from: '2024-02-01' },
+  ];
+  tables.daily_attendance = [{ enroll_number: 1, work_date: '2024-01-01', status: 'Present', total_hours: 8 }];
+  tables.attendance_rules = [{ weekend_days: [] }];
+  tables.company_leaves = [];
+  let result;
+  const res = { status() { return this; }, json(body) { result = body; } };
+  const body = { month: '2024-01' };
+
+  await computePayroll({ body }, res);
+  assert.equal(result.success, true);
+  assert.equal(result.skipped.locked, 2);
+  assert.equal(writes.payroll.length, 1);
+  const [draft] = writes.payroll;
+  assert.equal(draft.employee_id, 'draft');
+  assert.equal(draft.one_day_salary, 800);
+  assert.equal(draft.base_salary_earned, 800);
+  assert.equal(draft.net_pay, 1050);
+  assert.equal(draft.is_edited, false);
+  assert.deepEqual(draft.extra_lines, [{ label: 'Bonus', amount: 250 }]);
+
+  await computePayroll({ body: { ...body, preserve_edited: true } }, res);
+  assert.equal(result.count, 0);
+  assert.equal(result.skipped.edited, 1);
 });
 
 // ── Company leave ────────────────────────────────────────────────────────────────

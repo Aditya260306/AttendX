@@ -1,6 +1,6 @@
 const { supabase } = require('../config/supabase');
 const { monthBounds, localDateStr, addDays, weekendSet, normaliseStatus, fetchAll } = require('../utils/attendance-utils');
-const { computeEmployeePayroll, salaryForMonth } = require('../services/payroll-calc');
+const { computeEmployeePayroll, currentSalary } = require('../services/payroll-calc');
 const { loadLeaves, leaveDaysFor } = require('../services/company-leaves');
 const { buildPayslipPatch } = require('../services/payslip-edit');
 
@@ -102,13 +102,15 @@ exports.getEmployeePayroll = async (req, res) => {
 // Compute payroll for month.
 // POST /api/payroll/compute { month, dry_run? }
 // - Locked/finalised slips are never touched.
-// - Slips edited by hand are kept unless their employee id is listed in `reset_ids`.
+// - Explicit recompute refreshes calculated fields on every draft and keeps extra lines.
+// - Background attendance updates can preserve hand-edited drafts with `preserve_edited`.
+// - `reset_ids` also clears extra lines for the selected employees.
 // - `employee_ids` limits the run to those employees (used by "Reset to calculated").
 // - dry_run: true returns the computed rows without writing anything.
 exports.computePayroll = (req, res) => withMonthLock(req.body?.month, () => computePayrollNow(req, res));
 async function computePayrollNow(req, res) {
   try {
-    const { month, dry_run, reset_ids = [], employee_ids = null } = req.body;
+    const { month, dry_run, preserve_edited = false, reset_ids = [], employee_ids = null } = req.body;
     const resetSet = new Set(reset_ids.map(String));
     const onlySet = Array.isArray(employee_ids) ? new Set(employee_ids.map(String)) : null;
     if (!month || !/^\d{4}-\d{2}/.test(month)) {
@@ -122,7 +124,7 @@ async function computePayrollNow(req, res) {
     const windowStart = addDays(bounds.start, -14);
     const windowEnd = addDays(bounds.end, 14);
 
-    const [employees, rulesRes, attendance, salaries, holidaysRes, existingRes, devicesRes, leaves] = await Promise.all([
+    const [employees, rulesRes, attendance, salaries, holidaysRes, existing, devicesRes, leaves] = await Promise.all([
       fetchAll(() => supabase.from('employees').select('*').eq('is_deleted', false).order('id')),
       supabase.from('attendance_rules').select('*').order('created_at', { ascending: true }).limit(1).maybeSingle(),
       fetchAll(() => supabase.from('daily_attendance')
@@ -131,13 +133,12 @@ async function computePayrollNow(req, res) {
         .order('work_date', { ascending: true }).order('enroll_number', { ascending: true })),
       fetchAll(() => supabase.from('salary_structure').select('*').order('id')),
       supabase.from('holidays').select('holiday_date').gte('holiday_date', windowStart).lte('holiday_date', windowEnd),
-      supabase.from('payroll').select('*').eq('payroll_month', monthDate),
+      fetchAll(() => supabase.from('payroll').select('*').eq('payroll_month', monthDate).order('id')),
       supabase.from('devices').select('*'),
       loadLeaves(windowStart, windowEnd),
     ]);
     if (rulesRes.error) throw rulesRes.error;
     if (holidaysRes.error) throw holidaysRes.error;
-    if (existingRes.error) throw existingRes.error;
     if (devicesRes.error) throw devicesRes.error;
 
     const rules = rulesRes.data || {};
@@ -156,12 +157,7 @@ async function computePayrollNow(req, res) {
     const salariesByEmployee = {};
     for (const s of salaries) (salariesByEmployee[s.employee_id] ||= []).push(s);
 
-    const lockedIds = new Set((existingRes.data || [])
-      .filter((p) => p.locked || p.status === 'finalized')
-      .map((p) => p.employee_id));
-    const editedIds = new Set((existingRes.data || [])
-      .filter((p) => p.is_edited && !resetSet.has(String(p.employee_id)))
-      .map((p) => p.employee_id));
+    const existingByEmployee = new Map(existing.map((p) => [p.employee_id, p]));
 
     const payrollRecords = [];
     const overtimeDaysByEmployee = {};
@@ -175,11 +171,14 @@ async function computePayrollNow(req, res) {
       if (!employee.is_active && !workedInMonth) { skipped.notInMonth++; continue; }
       if (employee.joining_date && String(employee.joining_date).slice(0, 10) > bounds.end) { skipped.notInMonth++; continue; }
       if (onlySet && !onlySet.has(String(employee.id))) continue;
-      if (lockedIds.has(employee.id)) { skipped.locked++; continue; }
-      if (editedIds.has(employee.id)) { skipped.edited++; continue; }
+      const slip = existingByEmployee.get(employee.id);
+      const reset = resetSet.has(String(employee.id));
+      if (slip?.locked || slip?.status === 'finalized') { skipped.locked++; continue; }
+      if (preserve_edited && slip?.is_edited && !reset) { skipped.edited++; continue; }
+      const extraLines = reset ? [] : slip?.extra_lines || [];
 
       // No salary structure recorded (e.g. added before structures were created): use the base salary.
-      const salary = salaryForMonth(salariesByEmployee[employee.id] || [], bounds)
+      const salary = currentSalary(salariesByEmployee[employee.id] || [], today)
         || (Number(employee.base_salary) > 0 ? { base_salary: Number(employee.base_salary) } : null);
       if (!salary) { skipped.noSalary.push(employee.name || employee.enroll_number); continue; }
 
@@ -188,11 +187,12 @@ async function computePayrollNow(req, res) {
         knownStart: windowStart, knownEnd: windowEnd < today ? windowEnd : today,
         leaveDays: leaveDaysFor(leaves, employee, windowStart, windowEnd),
         ot, deviceOtEnabled: employee.primary_device_id ? deviceOt[employee.primary_device_id] !== false : true,
+        extraLines,
       });
-      // A reset slip starts clean again (columns exist once database/008 has run).
-      if (resetSet.has(String(employee.id)) && existingRes.data?.[0] && 'is_edited' in existingRes.data[0]) {
+      // Include the optional columns on every row of the same PostgREST upsert.
+      if (existing[0] && 'is_edited' in existing[0]) {
         record.is_edited = false;
-        record.extra_lines = [];
+        record.extra_lines = extraLines;
       }
       payrollRecords.push(record);
       overtimeDaysByEmployee[employee.id] = overtimeDays;

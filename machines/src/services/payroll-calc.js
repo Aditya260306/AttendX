@@ -71,7 +71,7 @@ function classifyDays({ bounds, statusByDate, weekendDays, holidaySet, joiningDa
  * Compute one employee's payroll row.
  * @returns {{ record, overtimeDays }}
  */
-function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendDays, holidaySet, today, monthDate, knownStart, knownEnd, leaveDays, ot = {}, deviceOtEnabled = true }) {
+function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendDays, holidaySet, today, monthDate, knownStart, knownEnd, leaveDays, ot = {}, deviceOtEnabled = true, extraLines = [] }) {
   const { otThresholdHours, otMinHours } = { ...DEFAULT_OT, ...ot };
   const base = Number(salary.base_salary) || 0;
   const statusByDate = {};
@@ -121,7 +121,10 @@ function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendD
     }
   }
   const otAmount = otHours * hourlyRate;
-  const totalEarnings = baseEarned + otAmount;
+  const extraEarnings = extraLines.reduce((sum, line) => sum + Number(line.amount || 0), 0);
+  const totalEarnings = extraLines.length
+    ? round2(baseEarned) + round2(otAmount) + extraEarnings
+    : baseEarned + otAmount;
 
   const notes = [`Base ${inr(base)} ÷ ${PAY_RATE_DAYS} days × ${round2(paidDays)} paid days = ${inr(baseEarned)}`];
   if (absent) notes.push(`${absent} day(s) absent`);
@@ -161,13 +164,11 @@ function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendD
   };
 }
 
-/** Pick the salary structure that applies to the month (latest one starting on/before month end). */
-function salaryForMonth(structures, bounds) {
+/** Pick the latest salary effective today for a draft, regardless of its payroll month. */
+function currentSalary(structures, today) {
   const byStart = [...structures].sort((a, b) => String(b.effective_from).localeCompare(String(a.effective_from)));
-  const match = byStart.find((s) => String(s.effective_from).slice(0, 10) <= bounds.end
-    && (!s.effective_to || String(s.effective_to).slice(0, 10) >= bounds.start));
-  // No structure covers the month (e.g. salary was first recorded after it): use the earliest one.
+  const match = byStart.find((s) => String(s.effective_from).slice(0, 10) <= today);
   return match || byStart[byStart.length - 1] || null;
 }
 
-module.exports = { computeEmployeePayroll, salaryForMonth, classifyDays };
+module.exports = { computeEmployeePayroll, currentSalary, classifyDays };

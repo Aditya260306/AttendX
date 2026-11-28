@@ -419,7 +419,7 @@ export default function Dashboard() {
         open={computeOpen}
         onClose={() => setComputeOpen(false)}
         title={`Compute ${shortMonth(month)} payroll?`}
-        message="Draft slips are recalculated from attendance. Finalised and hand-edited slips are left as they are."
+        message="Recalculate draft slips using current salaries and attendance. This replaces manual changes to calculated fields and notes. Extra pay lines and finalised slips are kept."
         confirmLabel="Compute"
         loading={computing}
         onConfirm={compute}

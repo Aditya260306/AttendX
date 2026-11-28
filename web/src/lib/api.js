@@ -172,7 +172,7 @@ export const api = {
   getPayroll: (month) => client.get('/api/payroll', { params: { month } }),
   getEmployeePayroll: (employee_id, month) => client.get(`/api/payroll/employee/${employee_id}`, { params: { month } }),
   // Payroll mutations refresh every cached payroll/report view once they succeed.
-  computePayroll: (month) => client.post('/api/payroll/compute', { month }).then(afterPayrollChange),
+  computePayroll: (month, { preserveEdited = false } = {}) => client.post('/api/payroll/compute', { month, preserve_edited: preserveEdited }).then(afterPayrollChange),
   finalizePayroll: (month) => client.post('/api/payroll/finalize', { month }).then(afterPayrollChange),
   getSalarySlip: (payroll_id) => client.get(`/api/payroll/${payroll_id}/slip`),
   exportPayroll: (month) => client.get('/api/payroll/export/bank', { params: { month } }),

@@ -1,7 +1,7 @@
 // Run: node --test testing/payroll-calc.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { computeEmployeePayroll, salaryForMonth } = require('../machines/src/services/payroll-calc');
+const { computeEmployeePayroll, currentSalary } = require('../machines/src/services/payroll-calc');
 const { monthBounds, weekendSet, addDays, dayName, localDateStr } = require('../machines/src/utils/attendance-utils');
 
 const emp = (extra = {}) => ({ id: 'e1', enroll_number: 101, overtime_eligible: true, ...extra });
@@ -123,13 +123,13 @@ test('overtime: >8h, min 30 min, eligible only', () => {
   assert.equal(r.net_pay, r.total_earnings); // no deductions
 });
 
-test('salary that applies to the month is chosen', () => {
-  const b = monthBounds('2026-06');
-  const s = salaryForMonth([
+test('draft payroll uses the latest salary effective today', () => {
+  const s = currentSalary([
     { base_salary: 20000, effective_from: '2025-01-01', effective_to: '2026-06-30' },
     { base_salary: 26000, effective_from: '2026-07-01', effective_to: null },
-  ], b);
-  assert.equal(s.base_salary, 20000);
+    { base_salary: 30000, effective_from: '2026-08-01', effective_to: null },
+  ], '2026-07-15');
+  assert.equal(s.base_salary, 26000);
 });
 
 test('weekendSet accepts names and numbers', () => {

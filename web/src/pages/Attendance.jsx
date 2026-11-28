@@ -146,7 +146,7 @@ export default function Attendance() {
 
   const afterSave = useCallback((dates) => {
     // Draft payroll follows attendance: recompute every month touched, in the background.
-    for (const m of new Set(dates.map((d) => d.slice(0, 7)))) api.computePayroll(`${m}-01`).catch(() => {});
+    for (const m of new Set(dates.map((d) => d.slice(0, 7)))) api.computePayroll(`${m}-01`, { preserveEdited: true }).catch(() => {});
   }, []);
 
   const shiftFor = (employee) => {

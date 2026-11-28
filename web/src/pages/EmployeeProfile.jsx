@@ -279,14 +279,13 @@ function SalaryTab({ employee, onSaved }) {
   const value = Number(base);
   const valid = base.trim() !== '' && Number.isFinite(value) && value >= 0;
   const changed = valid && value !== n(employee.base_salary);
-  const thisMonth = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
   const save = async () => {
     setSaving(true);
     try {
       await api.updateSalaryStructure(employee.id, { base_salary: value });
       invalidate.employees();
-      toast.success(`Salary saved — ${formatCurrency(value)} from this month`);
+      toast.success(`Salary saved at ${formatCurrency(value)} per month`);
       refetchHist();
       onSaved();
     } catch (e) { toast.error(e.message); } finally { setSaving(false); }
@@ -303,7 +302,7 @@ function SalaryTab({ employee, onSaved }) {
           <Field label="Monthly base salary (₹)" hint={valid ? `Salary ÷ 30 · about ${formatCurrency(value / 30)} per paid day` : 'Enter an amount'}>
             <Input type="number" min={0} value={base} onChange={(e) => setBase(e.target.value)} />
           </Field>
-          <div className="text-caption text-text-tertiary">A change applies from this payroll month ({thisMonth.split(' ').slice(1).join(' ')}). Earlier months keep the old salary.</div>
+          <div className="text-caption text-text-tertiary">Recompute payroll to apply this salary to draft slips, including earlier months that are still open. Finalised slips keep their saved amounts.</div>
           <div className="flex items-center gap-2 text-body text-text-secondary">
             <Icon name="overtime" size={16} />
             {employee.overtime_eligible === false ? 'No overtime for this employee' : `Overtime paid at ${formatCurrency((valid ? value : n(employee.base_salary)) / 30 / 9)} / h (monthly salary ÷ 30 ÷ 9)`}
@@ -420,7 +419,7 @@ export default function EmployeeProfile() {
         total_hours: status === 'absent' ? 0 : status === 'half-day' ? 4 : keep ? n(rec.total_hours) || 9 : 9,
         is_late: status === 'absent' ? false : Boolean(rec?.is_late),
       });
-      api.computePayroll(`${iso.slice(0, 7)}-01`).catch(() => {});
+      api.computePayroll(`${iso.slice(0, 7)}-01`, { preserveEdited: true }).catch(() => {});
       toast.success(`${dayLabel(iso)} marked ${status}`);
       after?.();
     } catch (e) { toast.error(e.message); }
@@ -544,7 +543,7 @@ export default function EmployeeProfile() {
         employee={employee}
         date={dayEdit?.iso}
         existingRecord={dayEdit?.rec}
-        onSaved={() => { const iso = dayEdit?.iso; setDayEdit(null); if (iso) api.computePayroll(`${iso.slice(0, 7)}-01`).catch(() => {}); setRev((r) => r + 1); }}
+        onSaved={() => { const iso = dayEdit?.iso; setDayEdit(null); if (iso) api.computePayroll(`${iso.slice(0, 7)}-01`, { preserveEdited: true }).catch(() => {}); setRev((r) => r + 1); }}
       />
       <ConfirmDialog open={confirmDelete} onClose={() => setConfirmDelete(false)} title={`Delete ${employee.name}?`}
         message="They are removed from the company list. Attendance history and device fingerprints are kept."
