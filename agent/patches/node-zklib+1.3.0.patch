@@ -1,0 +1,218 @@
+diff --git a/node_modules/node-zklib/zklib.js b/node_modules/node-zklib/zklib.js
+index e84c39c..ab777f8 100644
+--- a/node_modules/node-zklib/zklib.js
++++ b/node_modules/node-zklib/zklib.js
+@@ -218,6 +218,51 @@ class ZKLib {
+ 
+     
+ 
++
++    // ═══════════ AttendX Protocol Patch — Wrapper Methods ═══════════
++
++    async setUser(uid, userId, name, password, privilege, cardno) {
++        return await this.functionWrapper(
++            () => this.zklibTcp.setUser(uid, userId, name, password, privilege, cardno),
++            () => { throw new Error('setUser not supported over UDP'); }
++        )
++    }
++
++    async deleteUser(uid) {
++        return await this.functionWrapper(
++            () => this.zklibTcp.deleteUser(uid),
++            () => { throw new Error('deleteUser not supported over UDP'); }
++        )
++    }
++
++    async setTime(date) {
++        return await this.functionWrapper(
++            () => this.zklibTcp.setTime(date),
++            () => { throw new Error('setTime not supported over UDP'); }
++        )
++    }
++
++    async restart() {
++        return await this.functionWrapper(
++            () => this.zklibTcp.restart(),
++            () => { throw new Error('restart not supported over UDP'); }
++        )
++    }
++
++    async powerOff() {
++        return await this.functionWrapper(
++            () => this.zklibTcp.powerOff(),
++            () => { throw new Error('powerOff not supported over UDP'); }
++        )
++    }
++
++    async refreshData() {
++        return await this.functionWrapper(
++            () => this.zklibTcp.refreshData(),
++            () => { throw new Error('refreshData not supported over UDP'); }
++        )
++    }
++
+ }
+ 
+ 
+diff --git a/node_modules/node-zklib/zklibtcp.js b/node_modules/node-zklib/zklibtcp.js
+index 194a9d8..278b298 100644
+--- a/node_modules/node-zklib/zklibtcp.js
++++ b/node_modules/node-zklib/zklibtcp.js
+@@ -93,11 +93,12 @@ class ZKLibTCP {
+         resolve(data)
+       })
+ 
+-      this.socket.write(msg, null, async (err) => {
++      this.socket.write(msg, null,(err) => {
+         if (err) {
+           reject(err)
+         } else if (this.timeout) {
+-          timer = await setTimeout(() => {
++          console.log(`[DEBUG] Starting timeout for ${connect ? 2000 : this.timeout}ms on command`);
++          timer = setTimeout(() => {
+             clearTimeout(timer)
+             reject(new Error('TIMEOUT_ON_WRITING_MESSAGE'))
+           }, connect ? 2000 : this.timeout)
+@@ -226,9 +227,9 @@ class ZKLibTCP {
+ 
+       try {
+         reply = await this.requestData(buf)
+-
+       } catch (err) {
+         reject(err)
++        return
+       }
+ 
+       const header = decodeTCPHeader(reply.subarray(0, 16))
+@@ -416,14 +417,23 @@ class ZKLibTCP {
+     }
+ 
+ 
+-    const RECORD_PACKET_SIZE = 40
++    let recordData = data.data.subarray(4);
++    let records = [];
++    
++    // Auto-detect record size: 16-byte (older/standard ESSL firmware) vs 40-byte (newer ESSL firmware)
++    let RECORD_PACKET_SIZE = 40;
++    if (recordData.length > 0 && recordData.length % 16 === 0 && recordData.length % 40 !== 0) {
++      RECORD_PACKET_SIZE = 16;
++    }
+ 
+-    let recordData = data.data.subarray(4)
+-    let records = []
+     while (recordData.length >= RECORD_PACKET_SIZE) {
+-      const record = decodeRecordData40(recordData.subarray(0, RECORD_PACKET_SIZE))
+-      records.push({ ...record, ip: this.ip })
+-      recordData = recordData.subarray(RECORD_PACKET_SIZE)
++      const record = RECORD_PACKET_SIZE === 16
++        ? decodeRecordData16(recordData.subarray(0, 16))
++        : decodeRecordData40(recordData.subarray(0, 40));
++      if (record && record.recordTime && !isNaN(new Date(record.recordTime).getTime())) {
++        records.push({ ...record, ip: this.ip });
++      }
++      recordData = recordData.subarray(RECORD_PACKET_SIZE);
+     }
+ 
+     return { data: records, err: data.err }
+@@ -488,9 +498,100 @@ class ZKLibTCP {
+ 
+   }
+ 
+-}
+ 
++  // === AttendX Protocol Patch — Write Operations ===
++
++  encodeTime(date) {
++    const d = (
++      ((date.getFullYear() % 100) * 12 * 31 + (date.getMonth()) * 31 + date.getDate() - 1) *
++      (24 * 60 * 60) + (date.getHours() * 60 + date.getMinutes()) * 60 + date.getSeconds()
++    );
++    return d;
++  }
++
++  async setTime(date) {
++    const encoded = this.encodeTime(date);
++    const buf = Buffer.alloc(4);
++    buf.writeUInt32LE(encoded, 0);
++    const reply = await this.executeCmd(COMMANDS.CMD_SET_TIME, buf);
++    if (reply) {
++      const cmdId = reply.length >= 2 ? reply.readUInt16LE(0) : 0;
++      if (cmdId === COMMANDS.CMD_ACK_OK) return true;
++    }
++    throw new Error('CMD_SET_TIME failed');
++  }
+ 
++  async setUser(uid, userId, name, password = '', privilege = 0, cardno = 0) {
++    uid = parseInt(uid) || 0;
++    privilege = parseInt(privilege) || 0;
++    cardno = parseInt(cardno) || 0;
++    if (!userId) userId = String(uid);
++    if (!name) name = 'User ' + uid;
++    const buf = Buffer.alloc(72);
++    let o = 0;
++    buf.writeUInt16LE(uid, o); o += 2;
++    buf.writeUInt8(privilege, o); o += 1;
++    const pw = Buffer.alloc(8, 0);
++    Buffer.from(String(password || '').slice(0, 8)).copy(pw);
++    pw.copy(buf, o); o += 8;
++    const nm = Buffer.alloc(24, 0);
++    Buffer.from(String(name).slice(0, 24)).copy(nm);
++    nm.copy(buf, o); o += 24;
++    buf.writeUInt32LE(cardno, o); o += 4;
++    buf.writeUInt8(0, o); o += 1;
++    o += 7;
++    buf.writeUInt8(0, o); o += 1;
++    const ui = Buffer.alloc(24, 0);
++    Buffer.from(String(userId).slice(0, 24)).copy(ui);
++    ui.copy(buf, o);
++    const reply = await this.executeCmd(COMMANDS.CMD_USER_WRQ, buf);
++    if (reply) {
++      const cmdId = reply.length >= 2 ? reply.readUInt16LE(0) : 0;
++      if (cmdId === COMMANDS.CMD_ACK_OK) {
++        await this.executeCmd(COMMANDS.CMD_REFRESHDATA, '');
++        return true;
++      }
++    }
++    throw new Error('CMD_USER_WRQ failed');
++  }
+ 
++  async deleteUser(uid) {
++    uid = parseInt(uid) || 0;
++    const buf = Buffer.alloc(2);
++    buf.writeInt16LE(uid, 0);
++    const reply = await this.executeCmd(COMMANDS.CMD_DELETE_USER, buf);
++    if (reply) {
++      const cmdId = reply.length >= 2 ? reply.readUInt16LE(0) : 0;
++      if (cmdId === COMMANDS.CMD_ACK_OK) {
++        await this.executeCmd(COMMANDS.CMD_REFRESHDATA, '');
++        return true;
++      }
++    }
++    throw new Error('CMD_DELETE_USER failed');
++  }
++
++  async restart() {
++    const reply = await this.executeCmd(COMMANDS.CMD_RESTART, '');
++    if (reply) {
++      const cmdId = reply.length >= 2 ? reply.readUInt16LE(0) : 0;
++      if (cmdId === COMMANDS.CMD_ACK_OK) return true;
++    }
++    throw new Error('CMD_RESTART failed');
++  }
++
++  async powerOff() {
++    const reply = await this.executeCmd(COMMANDS.CMD_POWEROFF, '');
++    if (reply) {
++      const cmdId = reply.length >= 2 ? reply.readUInt16LE(0) : 0;
++      if (cmdId === COMMANDS.CMD_ACK_OK) return true;
++    }
++    throw new Error('CMD_POWEROFF failed');
++  }
++
++  async refreshData() {
++    return await this.executeCmd(COMMANDS.CMD_REFRESHDATA, '');
++  }
++
++}
+ 
+ module.exports = ZKLibTCP

@@ -1,4 +1,4 @@
-const { supabase, logSync } = require('./sync-service');
+const { supabase, logSync, updateDeviceStatus } = require('./sync-service');
 const logger = require('./logger');
 
 /**
@@ -10,12 +10,12 @@ async function processCommands(zkManager) {
     .from('device_commands')
     .select('*, devices(name, machine_id)')
     .eq('status', 'pending')
-    .not('payload->>transport', 'eq', 'adms')
-    .not('command_type', 'in', '(add_user,delete_user,sync_users)')
+    .or('payload->>transport.is.null,payload->>transport.neq.adms')
     .order('created_at', { ascending: true })
     .limit(10);
 
-  if (error || !commands || commands.length === 0) return;
+  if (error) throw error;
+  if (!commands || commands.length === 0) return;
 
   for (const cmd of commands) {
     if (cmd.payload?.transport === 'adms') continue;
@@ -29,7 +29,11 @@ async function processCommands(zkManager) {
       continue;
     }
 
-    await markCommand(cmd.id, 'processing');
+    // Only the worker that atomically claims a pending command may execute it.
+    const { data: claimed, error: claimError } = await supabase.from('device_commands')
+      .update({ status: 'processing' }).eq('id', cmd.id).eq('status', 'pending').select('id');
+    if (claimError) throw claimError;
+    if (!claimed?.length) continue;
     logger.info(`Processing command: ${cmd.command_type} on ${deviceName}`);
 
     try {
@@ -37,11 +41,58 @@ async function processCommands(zkManager) {
 
       switch (cmd.command_type) {
 
+        case 'sync':
         case 'sync_attendance': {
           const { syncAttendance } = require('./sync-service');
-          const count = await syncAttendance(zkManager, machineId, cmd.device_id);
+          const startDate = cmd.payload?.startDate;
+          const endDate = cmd.payload?.endDate;
+          const count = await syncAttendance(zkManager, machineId, cmd.device_id, startDate, endDate);
           result = `Synced ${count} new records`;
           await logSync(cmd.device_id, deviceName, 'sync_attendance', count, 'success', result);
+          break;
+        }
+
+        case 'export_attlog': {
+          // Live pull of the raw device log for a downloadable file.
+          // One pull only: format the file from it AND persist to raw_punches.
+          const { toLocalISOString, _insertPunchBatch } = require('./sync-service');
+          const p = cmd.payload || {};
+
+          let rawLogs = await zkManager.getAttendances(machineId);
+          rawLogs = rawLogs || [];
+
+          if (p.startDate && p.endDate) {
+            const start = new Date(`${p.startDate}T00:00:00`);
+            const end = new Date(`${p.endDate}T23:59:59`);
+            rawLogs = rawLogs.filter(l => {
+              const t = new Date(l.recordTime || l.timestamp || 0);
+              return t >= start && t <= end;
+            });
+          }
+
+          // Persist to raw_punches so the DB stays current (_insertPunchBatch
+          // does its own field mapping + dedup upsert)
+          try {
+            await _insertPunchBatch(rawLogs, cmd.device_id);
+          } catch (e) {
+            logger.warn(`export_attlog: persist to raw_punches failed: ${e.message}`);
+          }
+
+          const rows = rawLogs.map(l => ({
+            enroll_number: parseInt(l.deviceUserId || l.userId || l.uid || 0, 10),
+            punch_time: toLocalISOString(l.recordTime || l.timestamp || null),
+            verify_mode: l.type ?? l.verifyMode ?? 0,
+          })).filter(r => r.enroll_number > 0 && r.punch_time && r.punch_time !== 'Invalid date');
+
+          rows.sort((a, b) => (a.punch_time < b.punch_time ? -1 : a.punch_time > b.punch_time ? 1 : 0));
+
+          result = JSON.stringify({
+            count: rows.length,
+            pulled_at: new Date().toISOString(),
+            punches: rows,
+          });
+          await logSync(cmd.device_id, deviceName, 'export_attlog', rows.length, 'success',
+            `Pulled ${rows.length} punch(es) from device for download`);
           break;
         }
 
@@ -58,21 +109,16 @@ async function processCommands(zkManager) {
 
           // ── Slot assignment: agent owns all slot decisions ─────────────────
           // 1. Check if user already exists on this device (re-enrollment / privilege update)
-          const { data: existingUser } = await supabase
-            .from('device_users')
-            .select('device_uid')
-            .eq('device_id', cmd.device_id)
-            .eq('enroll_number', parseInt(p.enroll_number))
-            .maybeSingle();
+          const allUsers = await zkManager.getUsers(machineId);
+          const existingUser = allUsers.find(user => Number(user.userId) === Number(p.enroll_number));
 
           let deviceUid;
-          if (existingUser?.device_uid) {
+          if (existingUser?.uid) {
             // Re-enrollment: reuse existing slot
-            deviceUid = existingUser.device_uid;
+            deviceUid = existingUser.uid;
             logger.info(`Re-enrolling user ${p.enroll_number} in existing slot ${deviceUid} on ${deviceName}`);
           } else {
             // New enrollment: find the lowest available slot
-            const allUsers = await zkManager.getUsers(machineId);
             const usedUids = new Set(allUsers.map(u => parseInt(u.uid)));
             // Find the lowest positive slot not already occupied
             deviceUid = 1;
@@ -87,8 +133,8 @@ async function processCommands(zkManager) {
             String(p.enroll_number),
             p.name || 'Unknown',
             p.password || '',
-            p.privilege || 0,
-            p.cardNumber || 0
+            parseInt(p.privilege || 0, 10),
+            parseInt(p.cardNumber || 0, 10)
           );
 
           // After physical confirmation: upsert into device_users
@@ -113,20 +159,16 @@ async function processCommands(zkManager) {
 
           // ── Always resolve device_uid from device_users table ────────────
           // Never trust the payload uid — the agent is the source of truth for slots.
-          const { data: userRow } = await supabase
-            .from('device_users')
-            .select('device_uid')
-            .eq('device_id', cmd.device_id)
-            .eq('enroll_number', enrollNumber)
-            .maybeSingle();
+          const liveUsers = await zkManager.getUsers(machineId);
+          const userRow = liveUsers.find(user => Number(user.userId) === enrollNumber);
 
-          if (!userRow?.device_uid) {
-            const msg = `User ${enrollNumber} not found in device_users for device ${cmd.device_id} — may already be deleted`;
+          if (!userRow?.uid) {
+            const msg = `User ${enrollNumber} is not enrolled on the selected device`;
             await markCommand(cmd.id, 'failed', msg);
             continue;
           }
 
-          const deviceUid = userRow.device_uid;
+          const deviceUid = userRow.uid;
           await zkManager.deleteUser(machineId, deviceUid);
 
           // Physical deletion confirmed — now safe to remove from device_users
@@ -142,7 +184,18 @@ async function processCommands(zkManager) {
         }
 
         case 'clear_logs': {
-          await zkManager.clearAttendanceLog(machineId);
+          // Never wipe the device before every punch on it is safely stored.
+          // The device is locked meanwhile so a punch made during the sync can't be wiped.
+          const { syncAttendance } = require('./sync-service');
+          await zkManager.setDeviceEnabled(machineId, false);
+          try {
+            await syncAttendance(zkManager, machineId, cmd.device_id);
+            await zkManager.clearAttendanceLog(machineId);
+          } finally {
+            try { await zkManager.setDeviceEnabled(machineId, true); } catch (e) {
+              logger.error(`Could not unlock ${deviceName} after clearing logs — restart it: ${e.message}`);
+            }
+          }
           result = 'Attendance logs cleared on device';
           await logSync(cmd.device_id, deviceName, 'clear_logs', 0, 'success', result);
           break;
@@ -183,13 +236,17 @@ async function processCommands(zkManager) {
       }
 
       await markCommand(cmd.id, 'completed', result);
+      await updateDeviceStatus(cmd.device_id, 'connected');
       logger.success(`Command completed: ${cmd.command_type} → ${result}`);
 
     } catch (err) {
       const errMsg = err?.message || (typeof err === 'object' ? JSON.stringify(err) : String(err));
       await markCommand(cmd.id, 'failed', errMsg);
       await logSync(cmd.device_id, deviceName, cmd.command_type, 0, 'error', errMsg);
+      await updateDeviceStatus(cmd.device_id, 'disconnected');
       logger.error(`Command failed: ${cmd.command_type} → ${errMsg}`);
+    } finally {
+      await zkManager.disconnect(machineId);
     }
   }
 }
@@ -200,10 +257,11 @@ async function markCommand(commandId, status, result = null) {
   if (status === 'completed' || status === 'failed') {
     update.executed_at = new Date().toISOString();
   }
-  await supabase
+  const { error } = await supabase
     .from('device_commands')
     .update(update)
     .eq('id', commandId);
+  if (error) throw error;
 }
 
 module.exports = { processCommands };

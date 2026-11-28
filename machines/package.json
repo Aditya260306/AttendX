@@ -1,21 +1,34 @@
 {
-  "name": "machines",
+  "name": "attendx-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "AttendX Backend API - Attendance & Payroll Management",
+  "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "nodemon src/server.js",
+    "test": "node --test ../testing/payroll-calc.test.cjs ../testing/features.test.cjs ../testing/sync-reliability.test.cjs ../testing/employee-device-review.test.cjs"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "attendance",
+    "payroll",
+    "biometric",
+    "essl"
+  ],
+  "author": "AttendX",
   "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
-    "@supabase/supabase-js": "^2.108.2",
-    "cors": "^2.8.6",
-    "dotenv": "^17.4.2",
-    "express": "^5.2.1"
+    "@supabase/supabase-js": "^2.49.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.18.2",
+    "joi": "^17.11.0",
+    "jose": "^5.10.0",
+    "multer": "^2.3.0",
+    "node-zklib": "^1.3.0",
+    "pg": "^8.22.0",
+    "uuid": "^9.0.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
   }
 }
