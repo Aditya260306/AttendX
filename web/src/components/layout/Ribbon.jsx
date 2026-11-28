@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { springBouncy, springSoft, popIn } from '../../lib/motion';
+import { springBouncy, springSoft } from '../../lib/motion';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../ui/Icon';
 import { useShell, useRibbonAction } from './ShellContext';
-import { signOut, useAuth } from '../../auth/AuthProvider';
-import { currentMonth } from '../../lib/format';
 
 // Office-style ribbon: File · Home · View tabs over a strip of grouped commands.
 // Double-click a tab (or Ctrl+F1) to collapse it to just the tabs.
@@ -69,47 +67,11 @@ function Group({ group, onItem }) {
   );
 }
 
-function FileMenu({ onClose }) {
-  const navigate = useNavigate();
-  const { session } = useAuth();
-  const ref = useRef(null);
-  useEffect(() => {
-    const onDown = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
-  }, [onClose]);
-  const month = currentMonth();
-  const go = (fn) => () => { onClose(); fn(); };
-  const items = [
-    { icon: 'salary-slip', label: 'Print salary slips…', hint: 'This month, one per page', run: () => window.open(`/print/slips?month=${month}`, '_blank') },
-    { icon: 'print', label: 'Print attendance register…', hint: 'This month, A4 landscape', run: () => window.open(`/print/register?month=${month}`, '_blank') },
-    { icon: 'settings', label: 'Settings', hint: 'Rules, holidays, company leave', run: () => navigate('/settings') },
-    { icon: 'power', label: 'Sign out', hint: session?.user?.email || '', run: () => signOut() },
-  ];
-  return (
-    <motion.div ref={ref} role="menu" {...popIn} style={{ transformOrigin: 'top left' }}
-      className="absolute left-2 top-[30px] z-50 w-[280px] py-1.5 bg-surface border border-border rounded-card shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
-      {items.map((it) => (
-        <button key={it.label} role="menuitem" type="button" onClick={go(it.run)}
-          className="w-full flex items-start gap-2.5 px-3 py-2 text-left hover:bg-hover">
-          <Icon name={it.icon} size={20} />
-          <span className="min-w-0">
-            <span className="block text-body font-medium">{it.label}</span>
-            {it.hint && <span className="block text-caption text-text-tertiary truncate">{it.hint}</span>}
-          </span>
-        </button>
-      ))}
-    </motion.div>
-  );
-}
-
 export function Ribbon() {
   const shell = useShell();
   const runAction = useRibbonAction();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('home');
-  const [fileOpen, setFileOpen] = useState(false);
   const cfg = shell.chrome?.ref.current;
 
   const homeGroups = cfg?.groups ?? [];
@@ -130,7 +92,7 @@ export function Ribbon() {
       type="button"
       role="tab"
       aria-selected={tab === id}
-      onClick={() => { if (id === 'file') { setFileOpen((v) => !v); return; } setTab(id); if (shell.ribbonCollapsed) shell.setRibbonCollapsed(false); }}
+      onClick={() => { if (id === 'file') { navigate('/file/export'); return; } setTab(id); if (shell.ribbonCollapsed) shell.setRibbonCollapsed(false); }}
       onDoubleClick={() => id !== 'file' && shell.setRibbonCollapsed((v) => !v)}
       className={`relative h-[30px] px-2.5 text-body font-medium transition-colors
         ${id === 'file' ? 'text-brand hover:bg-hover rounded-t' : tab === id ? 'text-text' : 'text-text-secondary hover:text-text'}`}
@@ -156,7 +118,6 @@ export function Ribbon() {
           </button>
         )}
       </div>
-      <AnimatePresence>{fileOpen && <FileMenu onClose={() => setFileOpen(false)} />}</AnimatePresence>
       <AnimatePresence initial={false}>
         {!shell.ribbonCollapsed && (
           <motion.div

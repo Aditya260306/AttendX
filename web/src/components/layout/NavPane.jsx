@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { springBouncy, springSoft } from '../../lib/motion';
 import { Icon } from '../ui/Icon';
+import { Menu, useContextMenu } from '../ui/Menu';
 import { useShell } from './ShellContext';
 import { useDeviceHealth, useEmployeeCount } from './useShellData';
 
@@ -29,13 +30,18 @@ function Item({ to, icon, label, count, end, collapsed }) {
 }
 
 export function NavPane() {
-  const { navCollapsed: collapsed } = useShell();
+  const { navCollapsed: collapsed, narrow, setNavPinnedCollapsed, ribbonCollapsed, setRibbonCollapsed } = useShell();
+  const viewMenu = useContextMenu();
   const employees = useEmployeeCount();
   const { total: devices } = useDeviceHealth();
   return (
     <motion.nav
       data-shell-chrome
       aria-label="Main"
+      onContextMenu={(event) => viewMenu.openFor(event, [
+        ...(!narrow ? [{ label: collapsed ? 'Expand navigation' : 'Collapse navigation', icon: 'list', onClick: () => setNavPinnedCollapsed(!collapsed) }] : []),
+        { label: ribbonCollapsed ? 'Expand ribbon' : 'Collapse ribbon', icon: 'panelright', onClick: () => setRibbonCollapsed(!ribbonCollapsed) },
+      ])}
       initial={false}
       animate={{ width: collapsed ? 52 : 200 }}
       transition={springSoft}
@@ -48,6 +54,7 @@ export function NavPane() {
       <Item to="/payroll" icon="rupee" label="Payroll" collapsed={collapsed} />
       <div className="flex-1" />
       <Item to="/settings" icon="settings" label="Settings" collapsed={collapsed} />
+      <Menu {...viewMenu.menuProps} />
     </motion.nav>
   );
 }

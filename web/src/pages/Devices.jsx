@@ -1,3 +1,4 @@
+import { Menu, useContextMenu } from '../components/ui/Menu';
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -69,7 +70,10 @@ function DeviceDetail({ device, employees, rules, onCompare, onEdit, onSync }) {
   const punches = punchRes?.data || [];
   const lastPunch = punches[0]?.punch_time;
   const grace = Number.isFinite(Number(rules?.grace_period_minutes)) ? Number(rules.grace_period_minutes) : 15;
-  const lateAfter = device.shift_start ? (() => { const [h, m] = device.shift_start.split(':').map(Number); const t = h * 60 + m + grace; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; })() : null;
+  const reportingTime = device.shift_start || rules?.shift_start || rules?.late_arrival_time || '09:00';
+  const [reportHour, reportMinute] = reportingTime.split(':').map(Number);
+  const cutoffMinutes = reportHour * 60 + reportMinute + grace;
+  const lateAfter = hm(device.late_after) || `${String(Math.floor(cutoffMinutes / 60) % 24).padStart(2, '0')}:${String(cutoffMinutes % 60).padStart(2, '0')}`;
   const h = healthOf(device);
   const activity = [
     ...(cmdRes?.data || []).map((c) => ({ id: `c${c.id}`, at: c.created_at, action: c.command_type, message: 'Waiting for the office agent', state: 'Queued' })),
@@ -102,8 +106,8 @@ function DeviceDetail({ device, employees, rules, onCompare, onEdit, onSync }) {
           <Kpi index={1} label="Punches today" icon="punch-in" value={punchRes ? punches.length : '—'} sub={lastPunch ? `last at ${clock(lastPunch)}` : 'none yet today'} />
           <Kpi index={2} label="Last sync" icon="refresh" value={device.last_seen ? relativeTime(device.last_seen) : 'Never'}
             tone={h.tone === 'success' ? 'text-success' : h.tone === 'danger' ? 'text-danger' : 'text-text'} sub="every 5 min automatically" />
-          <Kpi index={3} compact label="Shift" icon="shift" value={device.shift_start ? `${hm(device.shift_start)} – ${hm(device.shift_end) || '…'}` : '—'}
-            sub={lateAfter ? `late after ${lateAfter}` : 'uses the company default'} />
+          <Kpi index={3} compact label={device.shift_end ? 'Shift (IST)' : 'Reporting time (IST)'} icon="shift"
+            value={device.shift_end ? `${hm(reportingTime)} – ${hm(device.shift_end)}` : hm(reportingTime)} sub={`Late after ${lateAfter}`} />
         </div>
 
         <AnimatePresence>
@@ -158,7 +162,8 @@ export default function Devices() {
   const [backupOpen, setBackupOpen] = useState(false);
   const [syncDialog, setSyncDialog] = useState(null); // { mode, deviceId }
   const [compareOpen, setCompareOpen] = useState(false);
-  const [confirm, setConfirm] = useState(null); // 'restart' | 'delete'
+  const [confirm, setConfirm] = useState(null); // { action, device }
+  const deviceMenu = useContextMenu();
   const [working, setWorking] = useState(false);
 
   const { data: devRaw, loading, refetch: refetchDev } = useQuery(CK.devices, () => api.getDevices(), { ttl: 5 * 60_000 });
@@ -192,6 +197,20 @@ export default function Devices() {
     try { await api.deleteDevice(d.id); toast.success(`${d.name} removed`); setSelectedId(null); reload(); } catch (e) { toast.error(e.message); } finally { setWorking(false); setConfirm(null); }
   };
 
+  const openDeviceMenu = (event, device) => {
+    const active = device.is_active !== false;
+    deviceMenu.openFor(event, [
+      { label: 'Open device details', icon: 'device', onClick: () => { setSelectedId(device.id); if (!wide) setPaneOpen(true); } },
+      { label: 'Edit device', icon: 'edit', onClick: () => setFormTarget(device) },
+      ...(active ? [{ label: 'Sync now', icon: 'refresh', disabled: working, onClick: () => syncNow(device) }] : []),
+      { label: 'Download punch log', icon: 'database', onClick: () => setSyncDialog({ mode: 'download', deviceId: String(device.id) }) },
+      ...(active ? [{
+        label: 'Restart device…', icon: 'power', disabled: working,
+        onClick: () => { setSelectedId(device.id); if (!wide) setPaneOpen(true); setConfirm({ action: 'restart', device }); },
+      }] : []),
+    ]);
+  };
+
   const sel = selected;
   usePageChrome({
     status: `${devices.length} device${devices.length === 1 ? '' : 's'} · ${online} online`,
@@ -201,12 +220,12 @@ export default function Devices() {
         { label: 'Add device', icon: 'plus', onClick: () => setFormTarget(null) },
         { label: 'Edit', icon: 'edit', size: 'small', disabled: !sel, onClick: () => setFormTarget(sel) },
         { label: sel?.is_active === false ? 'Activate' : 'Deactivate', icon: 'power', size: 'small', disabled: !sel, onClick: () => toggleActive(sel), title: 'A deactivated device is not synced' },
-        { label: 'Remove', icon: 'trash', size: 'small', disabled: !sel, onClick: () => setConfirm('delete') },
+        { label: 'Remove', icon: 'trash', size: 'small', disabled: !sel, onClick: () => setConfirm({ action: 'delete', device: sel }) },
       ] },
       { label: 'Sync', items: [
         { label: 'Sync now', icon: 'refresh', primary: true, disabled: !sel || sel.is_active === false, onClick: () => syncNow(sel) },
         { label: 'Set device time', icon: 'recent', size: 'small', disabled: !sel || sel.is_active === false, onClick: () => setTime(sel) },
-        { label: 'Restart', icon: 'power', size: 'small', disabled: !sel || sel.is_active === false, onClick: () => setConfirm('restart') },
+        { label: 'Restart', icon: 'power', size: 'small', disabled: !sel || sel.is_active === false, onClick: () => setConfirm({ action: 'restart', device: sel }) },
       ] },
       { label: 'Users', items: [{ label: 'Compare users', icon: 'fingerprint', onClick: () => setCompareOpen(true), title: 'Who is on the device, who is missing' }] },
       { label: 'Backup', items: [
@@ -248,7 +267,7 @@ export default function Devices() {
               const h = healthOf(d);
               const active = sel?.id === d.id;
               return (
-                <button key={d.id} type="button" style={rowDelay(i, 40)} onClick={() => { setSelectedId(d.id); if (!wide) setPaneOpen(true); }}
+                <button key={d.id} type="button" onContextMenu={(event) => openDeviceMenu(event, d)} style={rowDelay(i, 40)} onClick={() => { setSelectedId(d.id); if (!wide) setPaneOpen(true); }}
                   className={`animate-rise relative w-full flex items-center gap-3 px-4 py-3 text-left border-b border-border ${active ? 'bg-selected' : 'hover:bg-subtle'}`}>
                   {active && <motion.span layoutId="device-active" transition={springBouncy} className="absolute left-0 inset-y-0 w-[3px] bg-brand" />}
                   <Icon name="device" size={20} />
@@ -283,6 +302,7 @@ export default function Devices() {
         </div>
       )}
 
+      <Menu {...deviceMenu.menuProps} />
       <DeviceFormModal open={formTarget !== undefined} onClose={() => setFormTarget(undefined)} device={formTarget} onSaved={reload} />
       <BackupUploadModal isOpen={backupOpen} onClose={() => setBackupOpen(false)} devices={devices} onSuccess={reload} />
       <EmployeeDeviceSyncModal open={compareOpen} onClose={() => setCompareOpen(false)} devices={devices} onChanged={reload} />
@@ -290,12 +310,12 @@ export default function Devices() {
         <SyncAttendanceModal key={`${syncDialog.mode}-${syncDialog.deviceId}`} isOpen onClose={() => setSyncDialog(null)} devices={devices}
           initialMode={syncDialog.mode} initialDevice={syncDialog.deviceId} onDone={reload} />
       )}
-      <ConfirmDialog open={confirm === 'restart'} onClose={() => setConfirm(null)} title={`Restart ${sel?.name}?`}
+      <ConfirmDialog open={confirm?.action === 'restart'} onClose={() => setConfirm(null)} title={`Restart ${confirm?.device?.name}?`}
         message="The device reboots and nobody can punch for about a minute. Punches already on it are kept."
-        confirmLabel="Restart" loading={working} onConfirm={() => restart(sel)} />
-      <ConfirmDialog open={confirm === 'delete'} onClose={() => setConfirm(null)} title={`Remove ${sel?.name}?`}
+        confirmLabel="Restart" loading={working} onConfirm={() => restart(confirm.device)} />
+      <ConfirmDialog open={confirm?.action === 'delete'} onClose={() => setConfirm(null)} title={`Remove ${confirm?.device?.name}?`}
         message="It is removed from this app and no longer synced. Punches already imported are kept. To pause it instead, edit it and switch it off."
-        confirmLabel="Remove" danger loading={working} onConfirm={() => remove(sel)} />
+        confirmLabel="Remove" danger loading={working} onConfirm={() => remove(confirm.device)} />
     </div>
   );
 }

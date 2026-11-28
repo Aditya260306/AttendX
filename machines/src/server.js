@@ -6,7 +6,7 @@ const cors = require('cors');
 const setupRoutes = require('./routes');
 
 const app = express();
-const PORT = process.env.PORT || 1300;
+const PORT = Number(process.env.PORT ?? 1300);
 
 // ============================================================================
 // Middleware
@@ -55,11 +55,13 @@ setupRoutes(app);
 // Server Start
 // ============================================================================
 
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, process.env.LISTEN_HOST || undefined, () => {
+  const port = server.address().port;
+  if (process.env.ATTENDX_DESKTOP_CHILD === 'true' && process.send) process.send({ port });
   console.log('');
   console.log('╔══════════════════════════════════════════════════╗');
   console.log('║    AttendX Backend API Server                    ║');
-  console.log('║    Running on http://localhost:' + PORT.toString().padEnd(6, ' ') + '║');
+  console.log('║    Running on http://localhost:' + port.toString().padEnd(6, ' ') + '║');
   console.log('╚══════════════════════════════════════════════════╝');
   console.log('');
   console.log('Available endpoints:');
@@ -75,6 +77,10 @@ const server = app.listen(PORT, () => {
   console.log('  GET  /api/reports/device-health - Device health status');
   console.log('');
 });
+
+if (process.env.ATTENDX_DESKTOP_CHILD === 'true') {
+  process.on('disconnect', () => server.close(() => process.exit(0)));
+}
 
 // Graceful shutdown
 process.on('SIGTERM', () => {

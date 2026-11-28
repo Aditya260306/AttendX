@@ -168,8 +168,8 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
           {/* ── Header ─────────────────────────────────────────────────────── */}
           <div className="flex items-start justify-between px-6 pt-6 pb-4 shrink-0 border-b border-[var(--color-hairline)]">
             <div>
-              <h3 className="font-serif text-[19px] text-ink">Import Attendance Backup</h3>
-              <p className="text-[13px] text-ink-muted mt-1">
+              <h3 className="font-semibold text-display text-ink">Import Attendance Backup</h3>
+              <p className="text-body text-ink-muted mt-1">
                 {step === STEP_UPLOAD  && 'Upload an attlog.dat or CSV attendance export.'}
                 {step === STEP_PREVIEW && `${previewData?.totalPunches ?? 0} records found — review before importing.`}
                 {step === STEP_DEVICE  && 'Select which machine to associate this data with.'}
@@ -188,10 +188,10 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
           <div className="flex items-center gap-0 px-6 pt-4 shrink-0">
             {['Upload', 'Preview', 'Device', 'Done'].map((label, i) => (
               <div key={i} className="flex items-center gap-0">
-                <div className={`flex items-center gap-1.5 text-[12px] font-medium transition-colors ${
+                <div className={`flex items-center gap-1.5 text-caption font-medium transition-colors ${
                   step === i ? 'text-sage' : step > i ? 'text-ink-muted' : 'text-ink-muted opacity-40'
                 }`}>
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors ${
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-caption font-semibold transition-colors ${
                     step > i  ? 'bg-sage text-white' :
                     step === i ? 'bg-sage-soft text-sage border border-sage/30' :
                     'bg-[var(--color-hairline)] text-ink-muted'
@@ -228,13 +228,13 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                     <Upload size={22} strokeWidth={1.5} />
                   </div>
                   <div>
-                    <p className="text-[14px] font-medium text-ink">Click to upload or drag &amp; drop</p>
-                    <p className="text-[12.5px] text-ink-muted mt-1">
+                    <p className="text-title font-medium text-ink">Click to upload or drag &amp; drop</p>
+                    <p className="text-body text-ink-muted mt-1">
                       Supports <code className="text-sage">attlog.dat</code>, <code className="text-sage">attlog.txt</code>, <code className="text-sage">.csv</code>
                     </p>
                   </div>
                   {loading && (
-                    <div className="flex items-center gap-2 text-[13px] text-ink-muted">
+                    <div className="flex items-center gap-2 text-body text-ink-muted">
                       <div className="w-4 h-4 rounded-full border-2 border-sage border-t-transparent animate-spin" />
                       Parsing file…
                     </div>
@@ -247,15 +247,15 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                     <div className="flex items-start gap-3">
                       <AlertTriangle size={16} strokeWidth={1.75} className="text-mauve mt-0.5 shrink-0" />
                       <div>
-                        <p className="text-[13.5px] font-medium text-ink">Encrypted backup detected</p>
-                        <p className="text-[12.5px] text-ink-secondary mt-1 leading-relaxed">
+                        <p className="text-body font-medium text-ink">Encrypted backup detected</p>
+                        <p className="text-body text-ink-secondary mt-1 leading-relaxed">
                           <strong>backupdata.dat</strong> is a ZKTeco proprietary encrypted archive and cannot be parsed directly. You need to export <code className="text-sage">attlog.dat</code> instead.
                         </p>
                       </div>
                     </div>
                     <div className="ml-7 space-y-1.5">
-                      <p className="text-[12px] font-medium text-ink-muted uppercase tracking-wide">How to get attlog.dat</p>
-                      <ol className="list-decimal list-inside space-y-1 text-[12.5px] text-ink-secondary">
+                      <p className="text-caption font-medium text-ink-muted uppercase tracking-wide">How to get attlog.dat</p>
+                      <ol className="list-decimal list-inside space-y-1 text-body text-ink-secondary">
                         <li>Insert a USB drive into the machine.</li>
                         <li>On the keypad: <strong>Menu → USB Manager → Download Attendance Logs.</strong></li>
                         <li>Retrieve the <strong>attlog.dat</strong> file from the USB drive.</li>
@@ -267,7 +267,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
 
                 {/* Generic error */}
                 {error && !encryptedErr && (
-                  <div className="flex items-center gap-2.5 p-4 rounded-control bg-mauve-soft text-mauve text-[13px]">
+                  <div className="flex items-center gap-2.5 p-4 rounded-control bg-mauve-soft text-mauve text-body">
                     <AlertTriangle size={15} strokeWidth={1.75} className="shrink-0" />
                     {error}
                   </div>
@@ -284,12 +284,12 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                     <FileText size={16} strokeWidth={1.75} />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-[13.5px] font-medium text-ink truncate">{previewData.fileName}</p>
-                    <p className="text-[12px] text-ink-muted">{(previewData.fileSize / 1024).toFixed(1)} KB</p>
+                    <p className="text-body font-medium text-ink truncate">{previewData.fileName}</p>
+                    <p className="text-caption text-ink-muted">{(previewData.fileSize / 1024).toFixed(1)} KB</p>
                   </div>
                   <label
                     htmlFor="backup-file-change"
-                    className="text-[12.5px] text-ink-muted hover:text-ink cursor-pointer underline shrink-0"
+                    className="text-body text-ink-muted hover:text-ink cursor-pointer underline shrink-0"
                   >
                     Change
                     <input id="backup-file-change" type="file" accept=".dat,.txt,.csv,.log" onChange={handleFileChange} className="sr-only" />
@@ -311,11 +311,11 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                     },
                   ].map(({ icon: Icon, label, value, small }) => (
                     <div key={label} className="p-4 rounded-card border border-[var(--color-hairline-strong)] space-y-2">
-                      <div className="flex items-center gap-1.5 text-[12px] text-ink-muted font-medium">
+                      <div className="flex items-center gap-1.5 text-caption text-ink-muted font-medium">
                         <Icon size={13} strokeWidth={1.75} />
                         {label}
                       </div>
-                      <div className={`font-serif text-ink leading-none ${small ? 'text-[14px] mt-1' : 'text-[26px]'}`}>
+                      <div className={`font-semibold text-ink leading-none ${small ? 'text-title mt-1' : 'text-display'}`}>
                         {value}
                       </div>
                     </div>
@@ -330,7 +330,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                     value={search}
                     onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                     placeholder="Search by employee ID or date…"
-                    className="flex-1 text-[13.5px] text-ink bg-transparent placeholder:text-ink-muted focus:outline-none"
+                    className="flex-1 text-body text-ink bg-transparent placeholder:text-ink-muted focus:outline-none"
                   />
                 </div>
 
@@ -340,29 +340,29 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                     <thead className="bg-[var(--color-hairline)]">
                       <tr>
                         {['#', 'Employee ID', 'Punch Time', 'Verify Mode'].map((h) => (
-                          <th key={h} className="px-4 py-2.5 text-[11.5px] font-medium text-ink-muted uppercase tracking-wide">{h}</th>
+                          <th key={h} className="px-4 py-2.5 text-caption font-medium text-ink-muted uppercase tracking-wide">{h}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--color-hairline)]">
                       {pageRecords.length > 0 ? pageRecords.map((r, idx) => (
                         <tr key={idx} className="hover:bg-[var(--color-hairline)] transition-colors">
-                          <td className="px-4 py-2.5 text-[12px] text-ink-muted tabular-nums">
+                          <td className="px-4 py-2.5 text-caption text-ink-muted tabular-nums">
                             {(page - 1) * PAGE_SIZE + idx + 1}
                           </td>
-                          <td className="px-4 py-2.5 text-[13px] font-medium text-ink tabular-nums">
+                          <td className="px-4 py-2.5 text-body font-medium text-ink tabular-nums">
                             {r.enroll_number}
                           </td>
-                          <td className="px-4 py-2.5 text-[13px] text-ink-secondary font-mono">
+                          <td className="px-4 py-2.5 text-body text-ink-secondary font-mono">
                             {r.punch_time}
                           </td>
-                          <td className="px-4 py-2.5 text-[12.5px] text-ink-muted">
+                          <td className="px-4 py-2.5 text-body text-ink-muted">
                             {r.verify_mode === 1 ? 'Card' : r.verify_mode === 2 ? 'Password' : 'Biometric'}
                           </td>
                         </tr>
                       )) : (
                         <tr>
-                          <td colSpan={4} className="px-4 py-8 text-center text-[13px] text-ink-muted italic">
+                          <td colSpan={4} className="px-4 py-8 text-center text-body text-ink-muted italic">
                             No records match your search.
                           </td>
                         </tr>
@@ -373,7 +373,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
 
                 {/* Pagination */}
                 {totalPages > 1 && (
-                  <div className="flex items-center justify-between text-[12.5px] text-ink-muted">
+                  <div className="flex items-center justify-between text-body text-ink-muted">
                     <span>
                       Showing {Math.min((page - 1) * PAGE_SIZE + 1, filtered.length)}–{Math.min(page * PAGE_SIZE, filtered.length)} of {filtered.length}
                     </span>
@@ -381,7 +381,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                       <button
                         disabled={page === 1}
                         onClick={() => setPage((p) => Math.max(1, p - 1))}
-                        className="h-7 px-2.5 rounded-control border border-[var(--color-hairline-strong)] text-ink hover:bg-[var(--color-hairline)] disabled:opacity-40 disabled:cursor-not-allowed text-[12px]"
+                        className="h-7 px-2.5 rounded-control border border-[var(--color-hairline-strong)] text-ink hover:bg-[var(--color-hairline)] disabled:opacity-40 disabled:cursor-not-allowed text-caption"
                       >
                         <ChevronLeft size={13} />
                       </button>
@@ -389,7 +389,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                       <button
                         disabled={page === totalPages}
                         onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                        className="h-7 px-2.5 rounded-control border border-[var(--color-hairline-strong)] text-ink hover:bg-[var(--color-hairline)] disabled:opacity-40 disabled:cursor-not-allowed text-[12px]"
+                        className="h-7 px-2.5 rounded-control border border-[var(--color-hairline-strong)] text-ink hover:bg-[var(--color-hairline)] disabled:opacity-40 disabled:cursor-not-allowed text-caption"
                       >
                         <ChevronRight size={13} />
                       </button>
@@ -402,7 +402,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
             {/* ── STEP 2: Device selection ── */}
             {step === STEP_DEVICE && (
               <div className="space-y-3">
-                <p className="text-[13.5px] text-ink-secondary leading-relaxed">
+                <p className="text-body text-ink-secondary leading-relaxed">
                   Which machine did this backup come from? This helps link the imported punches to the correct device. You can skip this step if unsure.
                 </p>
 
@@ -425,7 +425,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                 ))}
 
                 {error && (
-                  <div className="flex items-center gap-2.5 p-4 rounded-control bg-mauve-soft text-mauve text-[13px]">
+                  <div className="flex items-center gap-2.5 p-4 rounded-control bg-mauve-soft text-mauve text-body">
                     <AlertTriangle size={15} strokeWidth={1.75} className="shrink-0" />
                     {error}
                   </div>
@@ -439,23 +439,23 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
                 <div className="flex items-start gap-3 p-4 rounded-card border border-[var(--color-hairline-strong)] bg-sage-soft">
                   <CheckCircle size={16} strokeWidth={1.75} className="text-sage mt-0.5 shrink-0" />
                   <div>
-                    <p className="text-[13.5px] font-medium text-ink">Import successful</p>
-                    <p className="text-[12.5px] text-ink-secondary mt-1">{result.message}</p>
+                    <p className="text-body font-medium text-ink">Import successful</p>
+                    <p className="text-body text-ink-secondary mt-1">{result.message}</p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-4 rounded-card border border-[var(--color-hairline-strong)]">
-                    <p className="text-[12px] text-ink-muted font-medium">Records in file</p>
-                    <p className="font-serif text-[26px] text-ink leading-none mt-1">{result.totalRecords}</p>
+                    <p className="text-caption text-ink-muted font-medium">Records in file</p>
+                    <p className="font-semibold text-display text-ink leading-none mt-1">{result.totalRecords}</p>
                   </div>
                   <div className="p-4 rounded-card border border-[var(--color-hairline-strong)]">
-                    <p className="text-[12px] text-ink-muted font-medium">New punches added</p>
-                    <p className="font-serif text-[26px] text-sage leading-none mt-1">{result.insertedCount}</p>
+                    <p className="text-caption text-ink-muted font-medium">New punches added</p>
+                    <p className="font-semibold text-display text-sage leading-none mt-1">{result.insertedCount}</p>
                   </div>
                 </div>
 
-                <p className="text-[12.5px] text-ink-muted">
+                <p className="text-body text-ink-muted">
                   Attendance records are being recomputed in the background. The Attendance page will reflect the changes shortly.
                 </p>
               </div>
@@ -470,7 +470,7 @@ export default function BackupUploadModal({ isOpen, onClose, devices = [], onSuc
 
             <div className="flex items-center gap-2">
               {step === STEP_UPLOAD && (
-                <p className="text-[12px] text-ink-muted">Select a file to continue</p>
+                <p className="text-caption text-ink-muted">Select a file to continue</p>
               )}
 
               {step === STEP_PREVIEW && (
@@ -525,8 +525,8 @@ function DeviceOption({ label, sub, selected, onSelect }) {
         {selected && <div className="w-2 h-2 rounded-full bg-sage" />}
       </div>
       <div>
-        <p className={`text-[13.5px] font-medium transition-colors ${selected ? 'text-sage' : 'text-ink'}`}>{label}</p>
-        <p className="text-[12px] text-ink-muted mt-0.5">{sub}</p>
+        <p className={`text-body font-medium transition-colors ${selected ? 'text-sage' : 'text-ink'}`}>{label}</p>
+        <p className="text-caption text-ink-muted mt-0.5">{sub}</p>
       </div>
     </button>
   );

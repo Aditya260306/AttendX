@@ -22,13 +22,15 @@ function PageTransition({ children }) {
 // Office-style frame with a Figma look:
 // title bar · ribbon · [navigation | page] · status bar
 export function AppShell({ children }) {
+  const { pathname } = useLocation();
+  const backstage = pathname.startsWith('/file');
   return (
     <ShellProvider>
       <div className="h-screen w-screen flex flex-col overflow-hidden bg-app">
         <TitleBar />
-        <Ribbon />
+        {!backstage && <Ribbon />}
         <div className="flex-1 flex min-h-0">
-          <NavPane />
+          {!backstage && <NavPane />}
           <main className="flex-1 min-w-0 flex flex-col bg-surface">
             <PageTransition>{children}</PageTransition>
           </main>

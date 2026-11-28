@@ -1,4 +1,5 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Button } from '../ui/Button';
 import { Icon } from '../ui/Icon';
 import { isDesktopApp, useShell } from './ShellContext';
 import { useDeviceHealth } from './useShellData';
@@ -31,6 +32,16 @@ function SyncPill() {
 
 export function TitleBar() {
   const { setPaletteOpen } = useShell();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const hasHistory = window.history.state?.idx > 0;
+  const fallback = pathname.startsWith('/employees/') ? '/employees' : '/';
+
+  const goBack = () => {
+    if (hasHistory) navigate(-1);
+    else navigate(fallback, { replace: true });
+  };
+
   return (
     <header
       data-shell-chrome
@@ -39,6 +50,10 @@ export function TitleBar() {
       style={{ paddingRight: isDesktopApp ? 150 : 16 }}
     >
       <div className="flex items-center gap-3 min-w-0 shrink-0">
+        <Button variant="ghost" size="sm" icon="back" className="app-no-drag"
+          aria-label="Back" title="Back" onClick={goBack} disabled={!hasHistory && pathname === '/'}>
+          <span className="hidden sm:inline">Back</span>
+        </Button>
         <img src="/bsipl-logo.png" alt="Building Solutions" className="h-[30px] w-auto select-none" draggable={false} />
         <span className="hidden sm:block w-px h-6 bg-border" />
         <span className="hidden sm:block text-title font-medium text-text-secondary">Attendance</span>

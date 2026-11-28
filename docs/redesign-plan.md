@@ -173,7 +173,9 @@ The web app now runs in the BSIPL shell and doubles as a Windows desktop app.
 | ✅ | Employee profile — Overview (details, month numbers, recent punches), Attendance (month calendar + day panel with actions), Salary (salary form, history, every slip with view / print). |
 | ✅ | Devices — list + detail (users on device vs. assigned employees, punches today, last sync, shift, sync activity incl. queued commands). Ribbon: add / edit / deactivate / remove, sync now, set device time, restart, compare users, upload backup, download log. |
 | ✅ | Settings — General (company, late arrival = default shift start + grace, weekly offs, overtime, automatic sync), Holidays (add / edit / remove, year switch, CSV import), Company leave. Save / Discard in the ribbon and a sticky unsaved-changes bar. |
-| ⏳ | File backstage → remaining dialogs (restyle) → states → sign-in screen → Reports (keep or drop). |
+| ✅ | File backstage (`/file/:section`) — Info, Export (register, bank file, slips, employee list, raw punch log for a date range, overtime), Print, Backup & restore, About with keyboard shortcuts. The File tab opens it; ribbon and navigation hide like Office. |
+| ✅ | Sign-in screen, device-offline banner on Home (Retry now), one "server unreachable" notice, older dialogs moved onto the BSIPL type scale. |
+| ✅ | Reports page removed (decision 28 Nov 2026) — Home, Attendance and File → Export cover it. Charts library (recharts) uninstalled. All planned screens are ported. |
 
 **Responsive rules:** below 1280 px the "Needs attention" panel becomes a button; below 1024 px the navigation becomes an icon rail; tables drop less important columns by available width (container queries); the ribbon scrolls sideways and hides group names on narrow windows. Minimum desktop window 800 × 560.
 

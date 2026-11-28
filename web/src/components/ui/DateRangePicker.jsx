@@ -114,7 +114,7 @@ export function DateRangePicker({ value, onChange, className = '' }) {
         ref={triggerRef}
         type="button"
         onClick={openPanel}
-        className={`flex items-center justify-between gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] text-[13.5px] text-ink hover:bg-[var(--color-hairline)] transition-colors ${className}`}
+        className={`flex items-center justify-between gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] text-body text-ink hover:bg-[var(--color-hairline)] transition-colors ${className}`}
       >
         <span className="truncate">{formatDateRangeLabel(value.start, value.end) || 'Select range'}</span>
         <Calendar size={14} strokeWidth={1.75} className="text-ink-muted shrink-0" />
@@ -130,7 +130,7 @@ export function DateRangePicker({ value, onChange, className = '' }) {
               exit={{ opacity: 0, scale: 0.97, y: -2 }}
               transition={springSnappy}
               style={style}
-              className="fixed z-[110] flex rounded-[16px] border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)] overflow-hidden"
+              className="fixed z-[110] flex rounded-card border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)] overflow-hidden"
             >
               <div className="w-[130px] shrink-0 border-r border-[var(--color-hairline)] p-2 flex flex-col gap-0.5">
                 {PRESETS.map((p) => (
@@ -138,7 +138,7 @@ export function DateRangePicker({ value, onChange, className = '' }) {
                     key={p.label}
                     type="button"
                     onClick={() => applyPreset(p)}
-                    className="text-left px-2.5 h-8 rounded-[10px] text-[12.5px] font-medium text-ink-secondary hover:bg-[var(--color-hairline)] hover:text-ink transition-colors"
+                    className="text-left px-2.5 h-8 rounded-control text-body font-medium text-ink-secondary hover:bg-[var(--color-hairline)] hover:text-ink transition-colors"
                   >
                     {p.label}
                   </button>
@@ -154,7 +154,7 @@ export function DateRangePicker({ value, onChange, className = '' }) {
                   >
                     <ChevronLeft size={14} strokeWidth={1.75} />
                   </button>
-                  <span className="font-serif text-[14.5px] text-ink">
+                  <span className="font-semibold text-title text-ink">
                     {viewDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                   </span>
                   <button
@@ -168,7 +168,7 @@ export function DateRangePicker({ value, onChange, className = '' }) {
 
                 <div className="grid grid-cols-7 gap-1 px-1 pb-1">
                   {WEEKDAY_LETTERS.map((w, i) => (
-                    <div key={i} className="h-6 flex items-center justify-center text-[11px] font-medium text-ink-muted">
+                    <div key={i} className="h-6 flex items-center justify-center text-caption font-medium text-ink-muted">
                       {w}
                     </div>
                   ))}
@@ -188,14 +188,14 @@ export function DateRangePicker({ value, onChange, className = '' }) {
                         type="button"
                         onClick={() => pickDay(iso)}
                         onMouseEnter={() => setHoverIso(iso)}
-                        className={`h-8 text-[12.5px] font-medium transition-colors ${
+                        className={`h-8 text-body font-medium transition-colors ${
                           isStart || isEnd
-                            ? 'rounded-[10px] bg-sage text-white hover:bg-sage'
+                            ? 'rounded-control bg-sage text-white hover:bg-sage'
                             : inRange
                             ? 'rounded-none bg-sage-soft text-ink hover:bg-sage-soft'
                             : isToday
-                            ? 'rounded-[10px] bg-mauve-soft text-ink hover:bg-mauve-soft'
-                            : 'rounded-[10px] text-ink-secondary hover:bg-[var(--color-hairline)] hover:text-ink'
+                            ? 'rounded-control bg-mauve-soft text-ink hover:bg-mauve-soft'
+                            : 'rounded-control text-ink-secondary hover:bg-[var(--color-hairline)] hover:text-ink'
                         }`}
                       >
                         {day}
@@ -204,7 +204,7 @@ export function DateRangePicker({ value, onChange, className = '' }) {
                   })}
                 </div>
 
-                <div className="px-1 pt-2 text-[11.5px] text-ink-muted">
+                <div className="px-1 pt-2 text-caption text-ink-muted">
                   {anchor ? 'Pick an end date…' : 'Click a date to start a range'}
                 </div>
               </div>

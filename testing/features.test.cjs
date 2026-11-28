@@ -29,7 +29,24 @@ require.cache[supabasePath] = { id: supabasePath, filename: supabasePath, loaded
 const { buildPayslipPatch } = require('../machines/src/services/payslip-edit');
 const { appliesTo, leaveDaysFor } = require('../machines/src/services/company-leaves');
 const { buildRegister } = require('../machines/src/services/register');
+const { recomputeRange } = require('../machines/src/services/attendance-calc');
 const { fetchAll, monthBounds, normaliseStatus } = require('../machines/src/utils/attendance-utils');
+
+test('attendance recalculation applies separate reporting times and late cutoffs', async () => {
+  const date = '2026-11-13';
+  tables.attendance_rules = [{ shift_start: '09:00:00', grace_period_minutes: 15 }];
+  tables.devices = [
+    { id: 'factory', shift_start: '09:00:00', late_after: '09:10:00' },
+    { id: 'office', shift_start: '10:00:00', late_after: '10:10:00' },
+    { id: 'legacy', shift_start: '09:00:00' },
+  ];
+  tables.employees = ['factory', 'office', 'legacy'].map((id, index) => ({ enroll_number: index + 1, primary_device_id: id }));
+  tables.raw_punches = ['09:10:01', '10:10:00', '09:11:00'].map((time, index) => ({
+    enroll_number: index + 1, punch_time: `${date} ${time}`,
+  }));
+  const { preview } = await recomputeRange(date, date, { dryRun: true });
+  assert.deepEqual(preview.map((row) => [row.is_late, row.late_by_mins]), [[true, 10], [false, 10], [false, 11]]);
+});
 
 // ── Payslip editing ───────────────────────────────────────────────────────────────
 const slip = (extra = {}) => ({

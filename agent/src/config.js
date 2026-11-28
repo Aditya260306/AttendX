@@ -1,4 +1,4 @@
-require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
+require('dotenv').config({ path: process.env.ATTENDX_AGENT_ENV || require('path').resolve(__dirname, '../../.env') });
 // Punch times and the 1:30 AM job are in India time, whatever the PC's clock zone is.
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 

@@ -144,7 +144,6 @@ async function computePayrollNow(req, res) {
     const ot = {
       otThresholdHours: Number(rules.working_hours_per_day) > 0 ? Number(rules.working_hours_per_day) : 8,
       otMinHours: (Number.isFinite(Number(rules.ot_min_minutes)) ? Number(rules.ot_min_minutes) : 30) / 60,
-      otRate: Number(rules.overtime_rate) > 0 ? Number(rules.overtime_rate) : 1,
     };
     const deviceOt = Object.fromEntries((devicesRes.data || []).map((d) => [d.id, d.overtime_enabled !== false]));
 

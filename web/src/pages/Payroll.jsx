@@ -1,3 +1,4 @@
+import { Menu, useContextMenu } from '../components/ui/Menu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -83,7 +84,8 @@ export default function Payroll() {
   const [sortBy, setSortBy] = usePersistentState('payroll:sortBy', 'name');
   const [selectedId, setSelectedId] = useState(() => params.get('slip'));
   const [paneOpen, setPaneOpen] = useState(false); // narrow windows: list ⇄ slip
-  const [confirm, setConfirm] = useState(null); // 'compute' | 'finalize-all' | 'finalize-one' | 'unlock'
+  const [confirm, setConfirm] = useState(null); // month action, or { action, row } for one slip
+  const slipMenu = useContextMenu();
   const [working, setWorking] = useState(false);
   const [editRow, setEditRow] = useState(null);
   const [filterPos, setFilterPos] = useState(null);
@@ -166,10 +168,24 @@ export default function Payroll() {
     setWorking(true);
     try { const res = await fn(); toast.success(ok(res)); setConfirm(null); await load(); } catch (e) { toast.error(e.message); } finally { setWorking(false); }
   };
+  const openSlipMenu = (event, row) => {
+    slipMenu.openFor(event, [
+      { label: 'View salary slip', icon: 'salary-slip', onClick: () => select(row.id) },
+      { label: 'Print salary slip', icon: 'print', onClick: () => window.open('/print/slip/' + row.id, '_blank') },
+      ...(!isFinal(row) ? [{ label: 'Edit payslip', icon: 'edit', disabled: working, onClick: () => setEditRow(row) }] : []),
+      {
+        label: isFinal(row) ? 'Unlock slip' : 'Finalise slip',
+        icon: isFinal(row) ? 'unlock' : 'stamp',
+        disabled: working,
+        onClick: () => { select(row.id); setConfirm({ action: isFinal(row) ? 'unlock' : 'finalize-one', row }); },
+      },
+    ]);
+  };
+
   const compute = () => run(() => api.computePayroll(month), (r) => r.message || 'Payroll computed');
   const finalizeAll = () => run(() => api.finalizePayroll(month), (r) => r.message || 'Drafts finalised');
-  const finalizeOne = () => run(() => api.finalizeOne(selected.id), () => `${selected.employee?.name || 'Slip'} finalised`);
-  const unlock = () => run(() => api.unlockPayroll(selected.id), () => `${selected.employee?.name || 'Slip'} unlocked — it can be edited again`);
+  const finalizeOne = () => run(() => api.finalizeOne(confirm.row.id), () => `${confirm.row.employee?.name || 'Slip'} finalised`);
+  const unlock = () => run(() => api.unlockPayroll(confirm.row.id), () => `${confirm.row.employee?.name || 'Slip'} unlocked — it can be edited again`);
 
   const exportBank = async () => {
     try {
@@ -221,7 +237,7 @@ export default function Payroll() {
         { label: 'Compute', icon: 'calculator', primary: true, onClick: () => setConfirm('compute'), title: `Calculate ${shortMonth(month)} from attendance` },
         { label: 'Finalise', icon: 'stamp', disabled: !counts.draft, onClick: () => setConfirm('finalize-all'), title: 'Lock every draft slip for this month' },
         { label: 'Edit row', icon: 'edit', size: 'small', disabled: !selected || isFinal(selected), onClick: () => setEditRow(selected) },
-        { label: 'Unlock', icon: 'unlock', size: 'small', disabled: !selected || !isFinal(selected), onClick: () => setConfirm('unlock') },
+        { label: 'Unlock', icon: 'unlock', size: 'small', disabled: !selected || !isFinal(selected), onClick: () => setConfirm({ action: 'unlock', row: selected }) },
       ] },
       { label: 'Export', items: [
         { label: 'Bank file', icon: 'bank', size: 'small', onClick: exportBank, title: 'CSV of finalised slips for the bank' },
@@ -286,7 +302,7 @@ export default function Payroll() {
               const active = selected?.id === r.id;
               const bits = [r.employee?.department, `${n(r.days_attended)} P`, n(r.days_absent) ? `${n(r.days_absent)} A` : null, n(r.overtime_hours) ? `${n(r.overtime_hours)} h OT` : null].filter(Boolean);
               return (
-                <button key={`${tab}-${r.id}`} type="button" data-id={r.id} onClick={() => select(r.id)} style={rowDelay(i)}
+                <button key={`${tab}-${r.id}`} type="button" data-id={r.id} onClick={() => select(r.id)} onContextMenu={(event) => openSlipMenu(event, r)} style={rowDelay(i)}
                   className={`animate-rise relative w-full flex items-start gap-3 px-4 py-2.5 text-left border-b border-border ${active ? 'bg-selected' : 'hover:bg-subtle'}`}>
                   {active && <motion.span layoutId="payroll-active" transition={springBouncy} className="absolute left-0 inset-y-0 w-[3px] bg-brand" />}
                   <span className="flex-1 min-w-0">
@@ -318,8 +334,8 @@ export default function Payroll() {
                   {!isFinal(selected) && <Button variant="ghost" icon="edit" onClick={() => setEditRow(selected)}>Edit</Button>}
                   <Button variant="secondary" icon="print" onClick={() => window.open(`/print/slip/${selected.id}`, '_blank')}>Print</Button>
                   {isFinal(selected)
-                    ? <Button variant="secondary" icon="unlock" onClick={() => setConfirm('unlock')}>Unlock</Button>
-                    : <Button variant="primary" icon="stamp" onClick={() => setConfirm('finalize-one')}>Finalise</Button>}
+                    ? <Button variant="secondary" icon="unlock" onClick={() => setConfirm({ action: 'unlock', row: selected })}>Unlock</Button>
+                    : <Button variant="primary" icon="stamp" onClick={() => setConfirm({ action: 'finalize-one', row: selected })}>Finalise</Button>}
                 </div>
               </div>
               <SlipPreview row={selected} company={company} />
@@ -349,16 +365,17 @@ export default function Payroll() {
 
       <EditPayrollModal open={Boolean(editRow)} onClose={() => setEditRow(null)} row={editRow} onSaved={load} />
 
+      <Menu {...slipMenu.menuProps} />
       <ConfirmDialog open={confirm === 'compute'} onClose={() => setConfirm(null)} title={`Compute ${shortMonth(month)} payroll?`}
         message="Draft slips are recalculated from attendance and salaries. Finalised and hand-edited slips are left as they are."
         confirmLabel="Compute" loading={working} onConfirm={compute} />
       <ConfirmDialog open={confirm === 'finalize-all'} onClose={() => setConfirm(null)} title={`Finalise ${counts.draft} draft slip${counts.draft === 1 ? '' : 's'}?`}
         message={`Every draft slip for ${longMonth(month)} is locked. Locked slips go into the bank file and are never recalculated. You can unlock one later if needed.`}
         confirmLabel="Finalise all" loading={working} onConfirm={finalizeAll} />
-      <ConfirmDialog open={confirm === 'finalize-one'} onClose={() => setConfirm(null)} title={`Finalise ${selected?.employee?.name || 'this slip'}?`}
+      <ConfirmDialog open={confirm?.action === 'finalize-one'} onClose={() => setConfirm(null)} title={`Finalise ${confirm?.row?.employee?.name || 'this slip'}?`}
         message={`Net pay ${formatCurrency(selected?.net_pay)}. The slip is locked and goes into the bank file.`}
         confirmLabel="Finalise" loading={working} onConfirm={finalizeOne} />
-      <ConfirmDialog open={confirm === 'unlock'} onClose={() => setConfirm(null)} title={`Unlock ${selected?.employee?.name || 'this slip'}?`}
+      <ConfirmDialog open={confirm?.action === 'unlock'} onClose={() => setConfirm(null)} title={`Unlock ${confirm?.row?.employee?.name || 'this slip'}?`}
         message="It goes back to draft so it can be edited or recalculated. Finalise it again when it’s right."
         confirmLabel="Unlock" loading={working} onConfirm={unlock} />
     </div>

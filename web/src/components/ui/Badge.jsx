@@ -15,7 +15,7 @@ const DOT_STYLES = {
 export function Badge({ status = 'neutral', children, dot = true }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-pill text-[11.5px] font-medium tracking-wide ${STATUS_STYLES[status]}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-pill text-caption font-medium tracking-wide ${STATUS_STYLES[status]}`}
     >
       {dot && <span className={`w-1.5 h-1.5 rounded-full ${DOT_STYLES[status]}`} />}
       {children}

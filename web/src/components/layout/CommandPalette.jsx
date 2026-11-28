@@ -14,7 +14,6 @@ const PAGES = [
   { label: 'Employees', icon: 'customers', to: '/employees' },
   { label: 'Devices', icon: 'device', to: '/devices' },
   { label: 'Payroll', icon: 'rupee', to: '/payroll' },
-  { label: 'Reports', icon: 'reports', to: '/reports' },
   { label: 'Settings', icon: 'settings', to: '/settings' },
 ];
 

@@ -66,7 +66,7 @@ export function DatePicker({ value, onChange, placeholder = 'Select date', class
         ref={triggerRef}
         type="button"
         onClick={openPanel}
-        className={`flex items-center justify-between gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] text-[13.5px] text-ink hover:bg-[var(--color-hairline)] transition-colors ${className}`}
+        className={`flex items-center justify-between gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] text-body text-ink hover:bg-[var(--color-hairline)] transition-colors ${className}`}
       >
         <span className={selected ? 'text-ink' : 'text-ink-muted'}>
           {selected ? selected.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : placeholder}
@@ -84,7 +84,7 @@ export function DatePicker({ value, onChange, placeholder = 'Select date', class
               exit={{ opacity: 0, scale: 0.97, y: -2 }}
               transition={springSnappy}
               style={style}
-              className="fixed z-[110] p-3 rounded-[16px] border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)]"
+              className="fixed z-[110] p-3 rounded-card border border-[var(--color-hairline-strong)] glass shadow-[0_16px_40px_rgba(23,22,15,0.14)]"
             >
               <div className="flex items-center justify-between px-1 pb-2">
                 <button
@@ -94,7 +94,7 @@ export function DatePicker({ value, onChange, placeholder = 'Select date', class
                 >
                   <ChevronLeft size={14} strokeWidth={1.75} />
                 </button>
-                <span className="font-serif text-[14.5px] text-ink">
+                <span className="font-semibold text-title text-ink">
                   {viewDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                 </span>
                 <button
@@ -108,7 +108,7 @@ export function DatePicker({ value, onChange, placeholder = 'Select date', class
 
               <div className="grid grid-cols-7 gap-1 px-1 pb-1">
                 {WEEKDAY_LETTERS.map((w, i) => (
-                  <div key={i} className="h-6 flex items-center justify-center text-[11px] font-medium text-ink-muted">
+                  <div key={i} className="h-6 flex items-center justify-center text-caption font-medium text-ink-muted">
                     {w}
                   </div>
                 ))}
@@ -126,7 +126,7 @@ export function DatePicker({ value, onChange, placeholder = 'Select date', class
                       key={i}
                       type="button"
                       onClick={() => pick(day)}
-                      className={`h-8 rounded-[10px] text-[12.5px] font-medium transition-colors hover:bg-[var(--color-hairline)] ${
+                      className={`h-8 rounded-control text-body font-medium transition-colors hover:bg-[var(--color-hairline)] ${
                         isSelected
                           ? 'bg-sage text-white hover:bg-sage'
                           : isToday

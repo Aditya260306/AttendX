@@ -1,38 +1,54 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Dependencies and generated builds
+node_modules/
+dist/
+dist-*/
+release/
+coverage/
+.vite/
+.cache/
+*.tsbuildinfo
+/desktop/.runtime/
 
-*node_modules
-dist
-dist-ssr
-*.local
-./agent
-./migrations
-./adms-server
-# Editor directories and files
+# Local configuration and credentials
+.env
+.env.*
+*.env
+!.env.example
+!*.env.example
+.npmrc.local
+*.pem
+*.key
+*.p12
+*.pfx
+/supabase/.temp/
+/supabase/.branches/
+
+# Logs, machine exports and local databases
+logs/
+*.log
+*.log.*
+*.dat
+*.attlog
+/agent/*.txt
+/agent/*.csv
+*.dmp
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+*.bak
+*.tmp
+
+# Editors and OS
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-*.env
-.env.local
-web/.env
-machines/.env
-
-*.dat
-*.txt
-
-# Secrets — never commit real keys (use the .env.example files as templates)
-.env
-**/.env
-!**/.env.example
+*.swp
+*.swo
+*.local
+/.claude/settings.local.json

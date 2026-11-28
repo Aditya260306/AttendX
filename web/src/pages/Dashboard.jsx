@@ -1,3 +1,4 @@
+import { Menu, useContextMenu } from '../components/ui/Menu';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -119,6 +120,7 @@ function AttentionPanel({ items, devices, updatedAt, onClose, overlay }) {
 }
 
 export default function Dashboard() {
+  const attendanceMenu = useContextMenu();
   const navigate = useNavigate();
   const shell = useShell();
   const wide = useMediaQuery('(min-width: 1280px)');
@@ -172,9 +174,7 @@ export default function Dashboard() {
       : filter === 'missing' ? view.missing
         : view.rows;
 
-  // Same rule as the attendance calculation: first punch after the device's shift start + grace.
-  const grace = Number.isFinite(Number(rules.grace_period_minutes)) ? Number(rules.grace_period_minutes) : 15;
-  const lateRule = `after shift start + ${grace} min grace`;
+  const lateRule = 'based on each device’s late cutoff';
 
   // ── Needs attention ──
   const offline = devices.filter((d) => d.is_active !== false && !ONLINE.has(d.health_status));
@@ -201,6 +201,13 @@ export default function Dashboard() {
       onClick: () => navigate('/payroll'),
     },
   ].filter(Boolean);
+
+  const retryDevice = async (d) => {
+    try {
+      await api.queueCommand(d.id, { command_type: 'sync_attendance', priority: 8 });
+      toast.success(`Asked the office agent to reach ${d.name} again`);
+    } catch (e) { toast.error(e.message); }
+  };
 
   // ── Ribbon ──
   const exportDay = () => {
@@ -285,6 +292,21 @@ export default function Dashboard() {
             </div>
           )}
 
+          {/* A device that stopped syncing (Figma "State · Device offline") */}
+          {offline.filter((d) => d.last_seen).map((d) => (
+            <div key={d.id} className="animate-rise flex items-start gap-3 px-4 py-3 rounded-card border border-[#f3c7bf] bg-danger-bg">
+              <Icon name="offline" size={20} className="text-danger mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <div className="text-body font-semibold text-danger">{d.name} device is offline</div>
+                <div className="text-caption text-text-secondary">
+                  No sync since {new Date(d.last_seen).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, day: 'numeric', month: 'short' })}.
+                  {' '}Check its power and network cable — punches stay on the device and sync when it’s back.
+                </div>
+              </div>
+              <button type="button" onClick={() => retryDevice(d)} className="text-body font-medium text-link hover:underline whitespace-nowrap">Retry now</button>
+            </div>
+          ))}
+
           {/* KPIs */}
           <div className="grid grid-cols-2 @3xl:grid-cols-4 gap-3">
             <Kpi label="Present today" value={loading && !dash ? '—' : view.present} sub={`of ${view.employees.length} employees`} active={filter === 'all'} onClick={() => setFilter('all')} index={0} />
@@ -334,6 +356,10 @@ export default function Dashboard() {
                 )}
                 {shown.map((r, i) => (
                   <tr key={`${filter}-${r.employee.id}-${r.date}`} onClick={() => setEditing({ employee: r.employee, date: r.date, record: r.rec || null })}
+                    onContextMenu={(event) => attendanceMenu.openFor(event, [
+                      { label: 'Open employee profile', icon: 'account', onClick: () => navigate('/employees/' + r.employee.id) },
+                      { label: 'Edit punches', icon: 'edit', onClick: () => setEditing({ employee: r.employee, date: r.date, record: r.rec || null }) },
+                    ])}
                     style={rowDelay(i)}
                     className="animate-rise border-b border-border last:border-b-0 hover:bg-subtle cursor-pointer" title="Edit this day">
                     <td className="px-4 py-2">
@@ -388,6 +414,7 @@ export default function Dashboard() {
         existingRecord={editing?.record}
         onSaved={() => { setEditing(null); refetch(); }}
       />
+      <Menu {...attendanceMenu.menuProps} />
       <ConfirmDialog
         open={computeOpen}
         onClose={() => setComputeOpen(false)}

@@ -284,8 +284,9 @@ exports.updateEmployee = async (req, res) => {
     // Salary change applies from this month; earlier months keep the old salary.
     if (updates.base_salary !== undefined) await setSalary(id, updates.base_salary);
 
-    // If the core fields or primary device were updated, dispatch to devices
-    if (updates.name || updates.privilege !== undefined || updates.card_number || updates.password || updates.primary_device_id !== undefined) {
+    // Clearing the primary device must never broadcast an enrolment to every device.
+    if (updates.primary_device_id !== null
+      && (updates.name || updates.privilege !== undefined || updates.card_number || updates.password || updates.primary_device_id !== undefined)) {
       await pushToAllDevices('add_user', {
         enroll_number: data.enroll_number,
         name: data.name,

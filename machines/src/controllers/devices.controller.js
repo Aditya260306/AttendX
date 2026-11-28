@@ -1,6 +1,18 @@
 const { supabase } = require('../config/supabase');
 const { pick } = require('../utils/attendance-utils');
 
+const validLateAfter = (value) => value == null || (typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value));
+
+function sendDeviceSaveError(res, error) {
+  if (error.code === 'PGRST204' && error.message?.includes('late_after')) {
+    return res.status(503).json({ success: false, error: 'Device late cutoffs require database update 009.' });
+  }
+  if (error.code === '23514' && error.message?.includes('late_after')) {
+    return res.status(400).json({ success: false, error: 'Mark late after must be at or after the reporting time.' });
+  }
+  return res.status(500).json({ success: false, error: error.message });
+}
+
 // Get all devices
 exports.getAllDevices = async (req, res) => {
   try {
@@ -54,6 +66,9 @@ exports.getDeviceById = async (req, res) => {
 exports.createDevice = async (req, res) => {
   try {
     const { machine_id, name, ip_address, port } = req.body;
+    if (!validLateAfter(req.body.late_after)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid late cutoff (HH:MM).' });
+    }
 
     // Validate required fields
     if (!machine_id || !name || !ip_address) {
@@ -95,6 +110,7 @@ exports.createDevice = async (req, res) => {
         device_group: req.body.device_group || null,
         shift_start: req.body.shift_start || null,
         shift_end: req.body.shift_end || null,
+        ...(req.body.late_after ? { late_after: req.body.late_after } : {}),
         // Only sent when set, so this still works before database/008 adds the column.
         ...(req.body.overtime_enabled === false ? { overtime_enabled: false } : {}),
         status: 'disconnected',
@@ -111,10 +127,7 @@ exports.createDevice = async (req, res) => {
       data
     });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      error: err.message
-    });
+    return sendDeviceSaveError(res, err);
   }
 };
 
@@ -123,7 +136,10 @@ exports.updateDevice = async (req, res) => {
   try {
     const { id } = req.params;
     const updates = pick(req.body, ['name', 'ip_address', 'port', 'machine_id', 'serial_number', 'firmware',
-      'mac_address', 'model', 'device_group', 'is_active', 'shift_start', 'shift_end', 'overtime_enabled']);
+      'mac_address', 'model', 'device_group', 'is_active', 'shift_start', 'shift_end', 'overtime_enabled', 'late_after']);
+    if (!validLateAfter(updates.late_after)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid late cutoff (HH:MM).' });
+    }
     if (!Object.keys(updates).length) {
       return res.status(400).json({ success: false, error: 'No editable fields provided' });
     }
@@ -154,10 +170,7 @@ exports.updateDevice = async (req, res) => {
       data
     });
   } catch (err) {
-    res.status(500).json({
-      success: false,
-      error: err.message
-    });
+    return sendDeviceSaveError(res, err);
   }
 };
 

@@ -1,20 +1,21 @@
 // Pure payroll calculation — no database access, so it can be unit-tested.
 //
 // Rules (BSIPL):
-// - Salary is earned per calendar day: base × paid_days ÷ days_in_month.
-//   A full month present always pays the full base salary, in any month length.
+// - Basic pay is monthly salary ÷ 30 × paid days. The paid days still follow the calendar.
 // - Weekly offs and holidays are paid. Future days (month still running) are paid provisionally.
 // - Absent days and days before the joining date are unpaid. A half-day is half paid.
 // - A weekly off is unpaid if the employee was absent more than 5 working days in a row around it.
 // - Company leave (festivals etc.) is paid unless the leave is marked unpaid; never "absent".
 // - Overtime: hours beyond `otThresholdHours` (default 8) a day, at least `otMinHours`
-//   (default 0.5), paid at (base ÷ 30 ÷ threshold) × `otRate` per hour — only if the employee
+//   (default 0.5), paid at base ÷ 30 ÷ 9 per hour — only if the employee
 //   is overtime-eligible AND their device counts overtime, and not on "discard overtime" days.
 // - No PF, no professional tax: net pay = total earnings.
 
 const { addDays, dayName, normaliseStatus } = require('../utils/attendance-utils');
 
-const DEFAULT_OT = { otThresholdHours: 8, otMinHours: 0.5, otRate: 1 };
+const DEFAULT_OT = { otThresholdHours: 8, otMinHours: 0.5 };
+const PAY_RATE_DAYS = 30;
+const OT_PAY_HOURS_PER_DAY = 9;
 const PENALTY_STREAK = 5;
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -71,7 +72,7 @@ function classifyDays({ bounds, statusByDate, weekendDays, holidaySet, joiningDa
  * @returns {{ record, overtimeDays }}
  */
 function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendDays, holidaySet, today, monthDate, knownStart, knownEnd, leaveDays, ot = {}, deviceOtEnabled = true }) {
-  const { otThresholdHours, otMinHours, otRate } = { ...DEFAULT_OT, ...ot };
+  const { otThresholdHours, otMinHours } = { ...DEFAULT_OT, ...ot };
   const base = Number(salary.base_salary) || 0;
   const statusByDate = {};
   for (const a of attendance) statusByDate[a.work_date] = a.status;
@@ -94,11 +95,11 @@ function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendD
   const unpaidLeave = count('unpaid-leave');
   const unpaid = absent + penalised + notJoined + unpaidLeave + half * 0.5;
   const paidDays = Math.max(0, bounds.days - unpaid);
-  const perDay = base / bounds.days;
+  const perDay = base / PAY_RATE_DAYS;
   const baseEarned = perDay * paidDays;
 
   // Overtime
-  const hourlyRate = (base / 30 / otThresholdHours) * otRate;
+  const hourlyRate = perDay / OT_PAY_HOURS_PER_DAY;
   let otHours = 0;
   const overtimeDays = [];
   if (employee.overtime_eligible !== false && deviceOtEnabled !== false) {
@@ -122,7 +123,7 @@ function computeEmployeePayroll({ employee, salary, attendance, bounds, weekendD
   const otAmount = otHours * hourlyRate;
   const totalEarnings = baseEarned + otAmount;
 
-  const notes = [`Base ${inr(base)} ÷ ${bounds.days} days × ${round2(paidDays)} paid days = ${inr(baseEarned)}`];
+  const notes = [`Base ${inr(base)} ÷ ${PAY_RATE_DAYS} days × ${round2(paidDays)} paid days = ${inr(baseEarned)}`];
   if (absent) notes.push(`${absent} day(s) absent`);
   if (half) notes.push(`${half} half-day(s)`);
   if (penalised) notes.push(`${penalised} weekly off(s) unpaid — more than ${PENALTY_STREAK} days absent in a row`);

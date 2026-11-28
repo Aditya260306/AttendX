@@ -36,25 +36,17 @@ export function EditAttendanceModal({ open, onClose, employee, date, existingRec
         ? Math.max(0, (new Date(outFull) - new Date(inFull)) / 3600000)
         : 0;
 
-      await api.upsertDailyAttendance({
+      const { data } = await api.upsertDailyAttendance({
         enroll_number: employee.enroll_number,
         work_date: date,
         status,
         in_time: inFull,
         out_time: outFull,
         total_hours: Number(hours.toFixed(2)),
-        is_late: false,
         discard_overtime: discardOvertime,
       });
 
-      onSaved?.({
-        status,
-        in_time: inFull,
-        out_time: outFull,
-        total_hours: Number(hours.toFixed(2)),
-        is_late: false,
-        discard_overtime: discardOvertime,
-      });
+      onSaved?.(data);
       onClose();
     } catch (e) {
       setError(e.message);
@@ -91,7 +83,7 @@ export function EditAttendanceModal({ open, onClose, employee, date, existingRec
         )}
 
         {status !== 'absent' && (
-          <label className="flex items-center gap-2 text-[13px] text-mauve cursor-pointer">
+          <label className="flex items-center gap-2 text-body text-mauve cursor-pointer">
             <input
               type="checkbox"
               checked={discardOvertime}
@@ -102,7 +94,7 @@ export function EditAttendanceModal({ open, onClose, employee, date, existingRec
           </label>
         )}
 
-        {error && <div className="text-[13px] text-mauve">{error}</div>}
+        {error && <div className="text-body text-mauve">{error}</div>}
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose} disabled={saving}>

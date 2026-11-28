@@ -7,8 +7,7 @@
 // - No punches → 'Weekend' on a weekly off, else 'Absent'.
 // - One punch → 'Present (No Out)' (flagged; hours unknown).
 // - 2+ punches → hours = last − first; under the half-day threshold → 'Half Day', else 'Present'.
-// - Late = first punch after shift start + grace. Shift start comes from the employee's
-//   primary device, falling back to attendance_rules.shift_start.
+// - Use the primary device's late cutoff when set, otherwise reporting time + company grace.
 // - Days edited by hand (is_modified) are never overwritten.
 
 const { supabase } = require('../config/supabase');
@@ -17,22 +16,27 @@ const { loadLeaves, leaveDaysFor } = require('./company-leaves');
 
 const HALF_DAY_HOURS = 4.5;
 
-function minutesLate(inTime, shiftStart) {
+function clockOnPunchDay(inDate, time) {
+  const [hours, minutes, seconds] = String(time).split(':').map(Number);
+  const clock = new Date(inDate);
+  clock.setHours(hours || 0, minutes || 0, seconds || 0, 0);
+  return clock;
+}
+
+function arrivalLateness(inTime, shiftStart, graceMins, lateAfter) {
   const inDate = new Date(inTime);
-  const [sh, sm, ss] = String(shiftStart).split(':').map(Number);
-  const shiftDate = new Date(inDate);
-  shiftDate.setHours(sh || 0, sm || 0, ss || 0, 0);
-  return Math.max(0, Math.floor((inDate - shiftDate) / 60000));
+  const lateBy = Math.max(0, Math.floor((inDate - clockOnPunchDay(inDate, shiftStart)) / 60000));
+  return { lateBy, isLate: lateAfter ? inDate > clockOnPunchDay(inDate, lateAfter) : lateBy > graceMins };
 }
 
 /** Pure: compute one employee-day row. punchTimes must be sorted ascending. */
-function computeDayRow({ enroll, date, punchTimes, isHoliday, isWeekend, shiftStart, graceMins, leave = null }) {
-  let status, inTime = null, outTime = null, totalHours = 0, lateBy = 0;
+function computeDayRow({ enroll, date, punchTimes, isHoliday, isWeekend, shiftStart, graceMins, lateAfter, leave = null }) {
+  let status, inTime = null, outTime = null, totalHours = 0, lateBy = 0, isLate = false;
   if (punchTimes.length === 0) {
     status = isHoliday ? 'Holiday' : leave ? 'Leave' : isWeekend ? 'Weekend' : 'Absent';
   } else {
     inTime = punchTimes[0];
-    lateBy = isHoliday || isWeekend || leave ? 0 : minutesLate(inTime, shiftStart);
+    if (!isHoliday && !isWeekend && !leave) ({ lateBy, isLate } = arrivalLateness(inTime, shiftStart, graceMins, lateAfter));
     if (punchTimes.length === 1) {
       status = 'Present (No Out)';
     } else {
@@ -43,7 +47,7 @@ function computeDayRow({ enroll, date, punchTimes, isHoliday, isWeekend, shiftSt
   }
   return {
     enroll_number: enroll, work_date: date, in_time: inTime, out_time: outTime,
-    total_hours: totalHours, status, is_late: lateBy > graceMins, late_by_mins: lateBy,
+    total_hours: totalHours, status, is_late: isLate, late_by_mins: lateBy,
     computed_at: new Date().toISOString(),
   };
 }
@@ -62,7 +66,7 @@ async function recomputeRange(startDate, endDate, { dryRun = false } = {}) {
     supabase.from('attendance_rules').select('*').order('created_at', { ascending: true }).limit(1).maybeSingle(),
     fetchAll(() => supabase.from('employees').select('id, enroll_number, department, joining_date, track_attendance, primary_device_id')
       .eq('is_deleted', false).neq('track_attendance', false).order('enroll_number')),
-    supabase.from('devices').select('id, shift_start'),
+    supabase.from('devices').select('*'),
     supabase.from('holidays').select('holiday_date').gte('holiday_date', startDate).lte('holiday_date', last),
     fetchAll(() => supabase.from('raw_punches').select('id, enroll_number, punch_time, device_id')
       .gte('punch_time', `${startDate} 00:00:00`).lte('punch_time', `${last} 23:59:59`)
@@ -76,10 +80,10 @@ async function recomputeRange(startDate, endDate, { dryRun = false } = {}) {
 
   const rules = rulesRes.data || {};
   const defaultShift = rules.shift_start || rules.late_arrival_time || '09:00:00';
-  const graceMins = rules.grace_period_minutes ?? 15;
+  const graceMins = rules.grace_period_minutes ?? rules.grace_period_mins ?? 15;
   const weekendDays = weekendSet(rules.weekend_days);
   const holidaySet = new Set((holidaysRes.data || []).map((h) => String(h.holiday_date).slice(0, 10)));
-  const deviceShift = Object.fromEntries((devicesRes.data || []).filter((d) => d.shift_start).map((d) => [d.id, d.shift_start]));
+  const devicesById = Object.fromEntries((devicesRes.data || []).map((d) => [d.id, d]));
   const modified = new Set(existing.map((r) => `${r.enroll_number}|${String(r.work_date).slice(0, 10)}`));
 
   // punches[date][enroll] = [{time, device}]
@@ -104,9 +108,10 @@ async function recomputeRange(startDate, endDate, { dryRun = false } = {}) {
         const own = list.filter((p) => p.device_id === emp.primary_device_id);
         if (own.length) list = own;
       }
+      const device = devicesById[emp.primary_device_id];
       rows.push(computeDayRow({
         enroll: emp.enroll_number, date, punchTimes: list.map((p) => p.punch_time),
-        isHoliday, isWeekend, shiftStart: deviceShift[emp.primary_device_id] || defaultShift, graceMins,
+        isHoliday, isWeekend, shiftStart: device?.shift_start || defaultShift, graceMins, lateAfter: device?.late_after,
         leave: leaveDays.get(emp.enroll_number)?.get(date) || null,
       }));
     }
@@ -120,4 +125,4 @@ async function recomputeRange(startDate, endDate, { dryRun = false } = {}) {
   return { dates, rows: rows.length };
 }
 
-module.exports = { computeDayRow, recomputeRange, HALF_DAY_HOURS };
+module.exports = { arrivalLateness, computeDayRow, recomputeRange, HALF_DAY_HOURS };

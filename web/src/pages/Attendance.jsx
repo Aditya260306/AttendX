@@ -1,4 +1,5 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { usePersistentState } from '../lib/usePersistentState';
 import { MonthGrid } from '../components/attendance/MonthGrid';
@@ -58,6 +59,8 @@ export default function Attendance() {
 
   const [selected, setSelected] = useState(new Set());
   const [editing, setEditing] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const traySync = searchParams.get('sync') === 'device';
   const [syncOpen, setSyncOpen] = useState(false);
   const [punchOpen, setPunchOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -347,7 +350,17 @@ export default function Attendance() {
         </div>
       </Popover>
 
-      <SyncAttendanceModal isOpen={syncOpen} onClose={() => setSyncOpen(false)} devices={devices} onDone={load} />
+      {(syncOpen || traySync) && <SyncAttendanceModal isOpen
+        initialMode={traySync ? 'sync' : 'recompute'}
+        onClose={() => {
+          setSyncOpen(false);
+          if (traySync) setSearchParams((previous) => {
+            const next = new URLSearchParams(previous);
+            next.delete('sync');
+            return next;
+          }, { replace: true });
+        }}
+        devices={devices} onDone={load} />}
       <ManualPunchModal open={punchOpen} onClose={() => setPunchOpen(false)} employees={rows.filter((e) => e.is_active !== false)}
         attendanceFor={(emp, date) => attendanceMap[emp.enroll_number]?.[date] || null}
         onSaved={() => load()} />

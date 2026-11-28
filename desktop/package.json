@@ -8,8 +8,10 @@
   "scripts": {
     "dev": "electron . --dev",
     "start": "electron .",
-    "build:web": "npm --prefix ../web run build",
-    "dist": "npm run build:web && electron-builder --win"
+    "build:web": "node build-web.js",
+    "stage:runtime": "node stage-runtime.js",
+    "smoke:win": "node smoke-win.js",
+    "dist": "npm run build:web && npm run stage:runtime && electron-builder --win --x64"
   },
   "build": {
     "appId": "in.bsipl.attendance",
@@ -20,22 +22,32 @@
     "files": [
       "main.js",
       "preload.js",
+      "runtime.js",
+      "runtime.env.example",
+      "assets/attendance.ico",
       "package.json"
     ],
     "extraResources": [
       {
         "from": "../web/dist",
         "to": "web"
-      }
+      },
+      { "from": ".runtime/api", "to": "api", "filter": ["src/**/*", "package.json"] },
+      { "from": ".runtime/api/node_modules", "to": "api/node_modules" },
+      { "from": ".runtime/agent", "to": "agent", "filter": ["src/**/*", "package.json"] },
+      { "from": ".runtime/agent/node_modules", "to": "agent/node_modules" },
+      { "from": "office-sync.ps1", "to": "office-sync.ps1" }
     ],
     "win": {
+      "icon": "assets/attendance.ico",
       "target": [
         "nsis"
       ]
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": false,
       "shortcutName": "BSIPL Attendance"
     }
   },

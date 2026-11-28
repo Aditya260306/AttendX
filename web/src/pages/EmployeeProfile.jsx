@@ -7,7 +7,7 @@ import { Icon } from '../components/ui/Icon';
 import { Tag } from '../components/ui/Tag';
 import { Avatar } from '../components/ui/Avatar';
 import { Field, Input } from '../components/ui/Input';
-import { Menu, useMenu } from '../components/ui/Menu';
+import { Menu, useContextMenu, useMenu } from '../components/ui/Menu';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmployeeFormModal } from '../components/employees/EmployeeFormModal';
 import { EditAttendanceModal } from '../components/attendance/EditAttendanceModal';
@@ -119,7 +119,7 @@ function Overview({ employee, device, rules, month, onOpenAttendance }) {
         </div>
         <div className="grid grid-cols-2 @3xl:grid-cols-4 gap-3">
           <Kpi index={0} label={paid != null ? 'Paid days' : 'Present days'} icon="calendar-check" value={m.loading ? '—' : paid ?? m.totals.p} sub={paid != null ? `of ${n(slip.total_days)}` : 'so far this month'} />
-          <Kpi index={1} label="Late" icon="late" value={m.loading ? '—' : m.totals.l} sub={`after shift start + ${grace} min`} tone="text-warning" />
+          <Kpi index={1} label="Late" icon="late" value={m.loading ? '—' : m.totals.l} sub={device?.late_after ? `after ${hm(device.late_after)}` : `after reporting time + ${grace} min`} tone="text-warning" />
           <Kpi index={2} label="Absent" icon="calendar-x" value={m.loading ? '—' : m.totals.a} sub="days" tone="text-danger" />
           <Kpi index={3} label="Overtime" icon="overtime" value={m.loading ? '—' : `${n(slip?.overtime_hours)} h`} sub={slip ? `${formatCurrency(slip.overtime_amount)} this month` : 'after payroll is computed'} tone="text-link" />
         </div>
@@ -155,6 +155,7 @@ function Overview({ employee, device, rules, month, onOpenAttendance }) {
 
 // ── Attendance ────────────────────────────────────────────────────────────
 function AttendanceTab({ employee, device, rules, month, setMonth, selectedIso, setSelectedIso, onEdit, onMark, rev }) {
+  const dayMenu = useContextMenu();
   const m = useMonth(employee, month, rules?.weekend_days, rev);
   const { data: holRes } = useQuery(CK.holidays(month.slice(0, 4)), () => api.getHolidays(month.slice(0, 4)), { ttl: 10 * 60_000 });
   const holidayName = Object.fromEntries((holRes?.data || []).map((h) => [String(h.holiday_date).slice(0, 10), h.holiday_name]));
@@ -200,7 +201,17 @@ function AttendanceTab({ employee, device, rules, month, setMonth, selectedIso, 
             const active = day.iso === selectedIso;
             const chip = day.isFuture ? 'bg-surface border border-border text-text-disabled' : code === 'W' || code === '–' ? 'bg-subtle text-text-secondary' : CODES[code]?.chip || 'bg-subtle';
             return (
-              <button key={day.iso} type="button" onClick={() => setSelectedIso(day.iso)} style={rowDelay(i, 8, 31)}
+              <button key={day.iso} type="button" onClick={() => setSelectedIso(day.iso)}
+                onContextMenu={(event) => dayMenu.openFor(event, [
+                  { label: 'View day details', icon: 'eye', onClick: () => setSelectedIso(day.iso) },
+                  ...(!day.isFuture && code !== '–' ? [
+                    { label: rec?.in_time ? 'Edit punches' : 'Add punches', icon: 'manual-punch', onClick: () => onEdit(day.iso, rec) },
+                    ...(code !== 'P' && code !== 'L' ? [{ label: 'Mark present', icon: 'check', onClick: () => onMark(day.iso, rec, 'present', m.reload) }] : []),
+                    ...(code !== 'H' ? [{ label: 'Mark half-day', icon: 'half-day', onClick: () => onMark(day.iso, rec, 'half-day', m.reload) }] : []),
+                    ...(code !== 'A' ? [{ label: 'Mark absent', icon: 'calendar-x', onClick: () => onMark(day.iso, rec, 'absent', m.reload) }] : []),
+                  ] : []),
+                ])}
+                style={rowDelay(i, 8, 31)}
                 className={`animate-rise relative flex flex-col items-start gap-0.5 min-h-[76px] p-2 rounded-control text-left ${chip} ${active ? 'ring-2 ring-brand' : 'hover:ring-1 hover:ring-border-strong'}`}>
                 <div className="flex w-full items-center justify-between">
                   <span className="text-body font-semibold text-text">{day.dayNum}</span>
@@ -250,12 +261,14 @@ function AttendanceTab({ employee, device, rules, month, setMonth, selectedIso, 
           </motion.div>
         )}
       </aside>
+      <Menu {...dayMenu.menuProps} />
     </div>
   );
 }
 
 // ── Salary ────────────────────────────────────────────────────────────────
-function SalaryTab({ employee, rules, onSaved }) {
+function SalaryTab({ employee, onSaved }) {
+  const slipMenu = useContextMenu();
   const navigate = useNavigate();
   const [base, setBase] = useState(String(employee.base_salary ?? ''));
   const [saving, setSaving] = useState(false);
@@ -266,8 +279,6 @@ function SalaryTab({ employee, rules, onSaved }) {
   const value = Number(base);
   const valid = base.trim() !== '' && Number.isFinite(value) && value >= 0;
   const changed = valid && value !== n(employee.base_salary);
-  const rate = Number(rules?.overtime_rate) > 0 ? Number(rules.overtime_rate) : 1;
-  const hours = Number(rules?.working_hours_per_day) > 0 ? Number(rules.working_hours_per_day) : 8;
   const thisMonth = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
   const save = async () => {
@@ -289,13 +300,13 @@ function SalaryTab({ employee, rules, onSaved }) {
       <div className="flex flex-col gap-4">
         <section className="rounded-card border border-border bg-surface p-4 flex flex-col gap-3 animate-rise">
           <h3 className="text-title-lg font-semibold">Salary</h3>
-          <Field label="Monthly base salary (₹)" hint={valid ? `Paid per day = salary ÷ days in month · about ${formatCurrency(value / 30)} per paid day` : 'Enter an amount'}>
+          <Field label="Monthly base salary (₹)" hint={valid ? `Salary ÷ 30 · about ${formatCurrency(value / 30)} per paid day` : 'Enter an amount'}>
             <Input type="number" min={0} value={base} onChange={(e) => setBase(e.target.value)} />
           </Field>
           <div className="text-caption text-text-tertiary">A change applies from this payroll month ({thisMonth.split(' ').slice(1).join(' ')}). Earlier months keep the old salary.</div>
           <div className="flex items-center gap-2 text-body text-text-secondary">
             <Icon name="overtime" size={16} />
-            {employee.overtime_eligible === false ? 'No overtime for this employee' : `Overtime paid at ${rate}× hourly rate (${formatCurrency((valid ? value : n(employee.base_salary)) / 30 / hours * rate)} / h)`}
+            {employee.overtime_eligible === false ? 'No overtime for this employee' : `Overtime paid at ${formatCurrency((valid ? value : n(employee.base_salary)) / 30 / 9)} / h (monthly salary ÷ 30 ÷ 9)`}
           </div>
           <div className="flex items-center gap-2 px-3 py-2 rounded-control bg-success-bg text-success text-body font-medium">
             <Icon name="success" size={16} /> No deductions — net pay = basic for paid days + overtime
@@ -324,6 +335,7 @@ function SalaryTab({ employee, rules, onSaved }) {
       <section className="rounded-card border border-border bg-surface overflow-hidden animate-rise" style={rowDelay(2, 60)}>
         <div className="flex items-center px-4 py-3 border-b border-border">
           <h3 className="text-title-lg font-semibold">Salary slips</h3>
+          <Menu {...slipMenu.menuProps} />
           {slips.length > 0 && <Button className="ml-auto" variant="ghost" size="sm" icon="print" onClick={() => window.open(`/print/slips?employee=${employee.id}`, '_blank')}>Print all</Button>}
         </div>
         <table className="w-full text-body">
@@ -344,7 +356,12 @@ function SalaryTab({ employee, rules, onSaved }) {
               const final = s.locked || s.status === 'finalized';
               const paid = n(s.one_day_salary) ? Math.round((n(s.base_salary_earned) / n(s.one_day_salary)) * 10) / 10 : '—';
               return (
-                <tr key={s.id} style={rowDelay(i, 30)} className="animate-rise border-t border-border hover:bg-subtle">
+                <tr key={s.id}
+                  onContextMenu={(event) => slipMenu.openFor(event, [
+                    { label: 'Open in Payroll', icon: 'eye', onClick: () => navigate('/payroll?month=' + ym + '&slip=' + s.id) },
+                    { label: 'Print salary slip', icon: 'print', onClick: () => window.open('/print/slip/' + s.id, '_blank') },
+                  ])}
+                  style={rowDelay(i, 30)} className="animate-rise border-t border-border hover:bg-subtle">
                   <td className="px-4 py-2.5 font-medium">{longMonth(ym)}</td>
                   <td className="px-2 py-2.5 text-right tabular-nums">{paid}</td>
                   <td className="px-2 py-2.5 text-right tabular-nums hidden @2xl:table-cell">{n(s.overtime_hours)} h</td>
@@ -513,7 +530,7 @@ export default function EmployeeProfile() {
               onEdit={(iso, rec) => setDayEdit({ iso, rec })}
               onMark={markDay} rev={rev} />
           )}
-          {tab === 'Salary' && <SalaryTab employee={employee} rules={rules} onSaved={load} />}
+          {tab === 'Salary' && <SalaryTab employee={employee} onSaved={load} />}
         </motion.div>
       </div>
 

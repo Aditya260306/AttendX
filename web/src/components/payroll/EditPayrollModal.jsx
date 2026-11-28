@@ -55,7 +55,8 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
   const extrasTotal = lines.reduce((s, l) => s + n(l.amount), 0);
   const netPay = round2(n(form.base_salary_earned) + n(form.overtime_amount) + extrasTotal);
   const paidDays = Math.max(0, n(form.total_days) - n(form.days_absent) - n(form.days_half) * 0.5);
-  const hourlyRate = row && n(row.overtime_hours) > 0 ? n(row.overtime_amount) / n(row.overtime_hours) : n(form.one_day_salary) / 8;
+  // The slip's day rate uses calendar days, so reconstruct its monthly salary for OT.
+  const hourlyRate = n(form.one_day_salary) * n(form.total_days) / 30 / 9;
 
   const changedFields = useMemo(() => {
     if (!row) return [];
@@ -116,18 +117,18 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
       <div className="flex flex-col gap-5">
 
         <section>
-          <div className="text-[11px] font-medium text-ink-muted uppercase tracking-wide mb-3">Attendance</div>
+          <div className="text-caption font-medium text-ink-muted uppercase tracking-wide mb-3">Attendance</div>
           <div className="grid grid-cols-4 gap-3">
             <Field label="Days in month"><Input type="number" min={0} step="0.5" value={form.total_days ?? 0} onChange={set('total_days')} /></Field>
             <Field label="Days attended"><Input type="number" min={0} step="0.5" value={form.days_attended ?? 0} onChange={set('days_attended')} /></Field>
             <Field label="Half-days"><Input type="number" min={0} value={form.days_half ?? 0} onChange={set('days_half')} /></Field>
             <Field label="Days absent"><Input type="number" min={0} step="0.5" value={form.days_absent ?? 0} onChange={set('days_absent')} /></Field>
           </div>
-          <div className="text-[12px] text-ink-muted mt-2">Paid days from these numbers: {round2(paidDays)}</div>
+          <div className="text-caption text-ink-muted mt-2">Paid days from these numbers: {round2(paidDays)}</div>
         </section>
 
         <section>
-          <div className="text-[11px] font-medium text-ink-muted uppercase tracking-wide mb-3">Earnings</div>
+          <div className="text-caption font-medium text-ink-muted uppercase tracking-wide mb-3">Earnings</div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Day rate (₹)"><Input type="number" min={0} step="0.01" value={form.one_day_salary ?? 0} onChange={set('one_day_salary')} /></Field>
             <div className="flex items-end gap-2">
@@ -154,13 +155,13 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
 
         <section>
           <div className="flex items-center justify-between mb-3">
-            <div className="text-[11px] font-medium text-ink-muted uppercase tracking-wide">Extra lines</div>
+            <div className="text-caption font-medium text-ink-muted uppercase tracking-wide">Extra lines</div>
             {supportsLines && (
               <Button variant="ghost" size="sm" icon={Plus} onClick={() => setLines((ls) => [...ls, { label: '', amount: '' }])}>Add line</Button>
             )}
           </div>
-          {!supportsLines && <div className="text-[12.5px] text-ink-muted">Bonus and adjustment lines become available after database update 008.</div>}
-          {supportsLines && !lines.length && <div className="text-[12.5px] text-ink-muted">Add a bonus, incentive or arrears line. Use a minus amount for an adjustment (e.g. advance recovery).</div>}
+          {!supportsLines && <div className="text-body text-ink-muted">Bonus and adjustment lines become available after database update 008.</div>}
+          {supportsLines && !lines.length && <div className="text-body text-ink-muted">Add a bonus, incentive or arrears line. Use a minus amount for an adjustment (e.g. advance recovery).</div>}
           <div className="flex flex-col gap-2">
             {lines.map((l, i) => (
               <div key={i} className="flex items-center gap-2">
@@ -176,14 +177,14 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
         <div className="flex items-stretch gap-4 p-4 rounded-control bg-[var(--color-paper)] border border-[var(--color-hairline)]">
           {[['Basic', form.base_salary_earned], ['Overtime', form.overtime_amount], ['Extra lines', extrasTotal]].map(([label, v]) => (
             <div key={label} className="flex-1 text-center">
-              <div className="text-[11px] text-ink-muted mb-0.5">{label}</div>
-              <div className="font-serif text-[17px] text-ink">{formatCurrency(v)}</div>
+              <div className="text-caption text-ink-muted mb-0.5">{label}</div>
+              <div className="font-semibold text-title text-ink">{formatCurrency(v)}</div>
             </div>
           ))}
           <div className="w-px bg-[var(--color-hairline)]" />
           <div className="flex-1 text-center">
-            <div className="text-[11px] text-ink-muted mb-0.5">Net pay · no deductions</div>
-            <div className={`font-serif text-[22px] ${netPay < 0 ? 'text-mauve' : 'text-sage'}`}>{formatCurrency(netPay)}</div>
+            <div className="text-caption text-ink-muted mb-0.5">Net pay · no deductions</div>
+            <div className={`font-semibold text-display ${netPay < 0 ? 'text-mauve' : 'text-sage'}`}>{formatCurrency(netPay)}</div>
           </div>
         </div>
 
@@ -196,10 +197,10 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
 
         {history?.length > 0 && (
           <details className="rounded-control border border-[var(--color-hairline)] px-4 py-3">
-            <summary className="cursor-pointer text-[13px] font-medium text-ink flex items-center gap-2"><History size={14} /> Change history ({history.length})</summary>
+            <summary className="cursor-pointer text-body font-medium text-ink flex items-center gap-2"><History size={14} /> Change history ({history.length})</summary>
             <div className="mt-3 flex flex-col gap-2 max-h-48 overflow-y-auto">
               {history.map((h) => (
-                <div key={h.id} className="text-[12.5px] text-ink-secondary">
+                <div key={h.id} className="text-body text-ink-secondary">
                   <span className="text-ink font-medium">{FIELD_LABELS[h.field] || h.field}</span>
                   {h.field !== 'reset' && <>: {h.old_value ?? '—'} → {h.new_value ?? '—'}</>}
                   <span className="text-ink-muted"> · {h.reason} · {h.edited_by || 'unknown'} · {new Date(h.edited_at).toLocaleString('en-IN')}</span>
@@ -209,11 +210,11 @@ export function EditPayrollModal({ open, onClose, row, onSaved }) {
           </details>
         )}
 
-        {error && <div className="px-4 py-3 rounded-control bg-mauve-soft text-[13px] text-mauve">{error}</div>}
+        {error && <div className="px-4 py-3 rounded-control bg-mauve-soft text-body text-mauve">{error}</div>}
 
         <div className="flex items-center gap-2 pt-1">
           {row.is_edited && <Button variant="ghost" icon={RotateCcw} onClick={handleReset} disabled={saving}>Reset to calculated</Button>}
-          <div className="flex-1 text-[12px] text-ink-muted">
+          <div className="flex-1 text-caption text-ink-muted">
             {changedFields.length ? `${changedFields.length} change(s)` : 'No changes yet'}{!reason.trim() && changedFields.length ? ' · add a reason to save' : ''}
           </div>
           <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>

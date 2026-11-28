@@ -133,7 +133,7 @@ export function MissingPunchBanner({ onSyncComplete }) {
           className="mb-4 p-3.5 px-4 rounded-card border border-mauve/30 bg-mauve-soft flex items-center justify-between gap-3 text-ink">
           <div className="flex items-center gap-2.5 min-w-0">
             <AlertCircle size={18} className="text-mauve shrink-0" />
-            <div className="text-[13px] leading-snug">
+            <div className="text-body leading-snug">
               <span className="font-medium text-ink">Missing attendance punches: </span>
               <span className="text-ink-secondary">
                 Punches for the last <strong className="text-ink font-semibold">{missingDays.length} working day(s)</strong> (since {lastPunchDate}) are not synced.
@@ -163,7 +163,7 @@ export function MissingPunchBanner({ onSyncComplete }) {
 
       <Modal open={modalOpen} onClose={() => !syncing && setModalOpen(false)} title="Sync Attendance & Select Devices">
         <div className="flex flex-col gap-4 py-2">
-          <div className="text-[13px] text-ink-secondary leading-relaxed">
+          <div className="text-body text-ink-secondary leading-relaxed">
             Select the biometric devices to fetch missing attendance records from <strong className="text-ink">{lastPunchDate}</strong> to <strong className="text-ink">{toISODate(new Date())}</strong>:
           </div>
 
@@ -171,7 +171,7 @@ export function MissingPunchBanner({ onSyncComplete }) {
           <div className="border border-[var(--color-hairline-strong)] rounded-card overflow-hidden divide-y divide-[var(--color-hairline)] max-h-60 overflow-y-auto">
             <div
               onClick={toggleAllDevices}
-              className="px-3.5 py-2.5 bg-[var(--color-paper)] flex items-center gap-2.5 cursor-pointer hover:bg-[var(--color-hairline)] transition-colors text-[12.5px] font-medium text-ink"
+              className="px-3.5 py-2.5 bg-[var(--color-paper)] flex items-center gap-2.5 cursor-pointer hover:bg-[var(--color-hairline)] transition-colors text-body font-medium text-ink"
             >
               {selectedDeviceIds.size === devices.length ? (
                 <CheckSquare size={16} className="text-sage" />
@@ -197,12 +197,12 @@ export function MissingPunchBanner({ onSyncComplete }) {
                       <Square size={16} className="text-ink-muted shrink-0" />
                     )}
                     <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-ink truncate">{device.name}</div>
-                      <div className="text-[11.5px] text-ink-muted font-mono">{device.ip_address}:{device.port}</div>
+                      <div className="text-body font-medium text-ink truncate">{device.name}</div>
+                      <div className="text-caption text-ink-muted font-mono">{device.ip_address}:{device.port}</div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-[11.5px] shrink-0">
+                  <div className="flex items-center gap-1.5 text-caption shrink-0">
                     {isConnected ? (
                       <span className="flex items-center gap-1 text-sage font-medium">
                         <Wifi size={13} /> Online
@@ -220,7 +220,7 @@ export function MissingPunchBanner({ onSyncComplete }) {
 
           {syncStatus && (
             <div
-              className={`p-3 rounded-control text-[12.5px] font-medium ${
+              className={`p-3 rounded-control text-body font-medium ${
                 syncStatus.type === 'success' ? 'bg-sage-soft text-sage' : 'bg-mauve-soft text-mauve'
               }`}
             >

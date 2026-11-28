@@ -74,7 +74,7 @@ export function ImportEmployeesModal({ open, onClose, onImported }) {
               className="flex flex-col items-center justify-center gap-2 h-32 rounded-control border-2 border-dashed border-[var(--color-hairline-strong)] hover:border-sage hover:bg-sage-soft transition-colors"
             >
               <Upload size={20} strokeWidth={1.5} className="text-ink-muted" />
-              <span className="text-[13px] text-ink-secondary">
+              <span className="text-body text-ink-secondary">
                 {fileName || 'Click to choose a CSV file'}
               </span>
             </button>
@@ -86,25 +86,25 @@ export function ImportEmployeesModal({ open, onClose, onImported }) {
               onChange={(e) => handleFile(e.target.files?.[0])}
             />
 
-            <details className="text-[12px] text-ink-muted">
+            <details className="text-caption text-ink-muted">
               <summary className="cursor-pointer select-none hover:text-ink">Expected format</summary>
-              <pre className="mt-2 p-3 rounded-control bg-[var(--color-paper)] overflow-x-auto text-[11px] leading-relaxed">{TEMPLATE}</pre>
+              <pre className="mt-2 p-3 rounded-control bg-[var(--color-paper)] overflow-x-auto text-caption leading-relaxed">{TEMPLATE}</pre>
             </details>
 
             {rows.length > 0 && (
               <div className="rounded-control border border-[var(--color-hairline)] overflow-hidden">
-                <div className="px-3.5 py-2 bg-[var(--color-paper)] text-[12px] font-medium text-ink-secondary">
+                <div className="px-3.5 py-2 bg-[var(--color-paper)] text-caption font-medium text-ink-secondary">
                   {rows.length} row{rows.length !== 1 ? 's' : ''} found
                 </div>
                 <div className="max-h-40 overflow-y-auto">
                   {rows.slice(0, 8).map((r, i) => (
-                    <div key={i} className="px-3.5 py-1.5 text-[12.5px] text-ink flex items-center justify-between border-t border-[var(--color-hairline)]">
+                    <div key={i} className="px-3.5 py-1.5 text-body text-ink flex items-center justify-between border-t border-[var(--color-hairline)]">
                       <span className="truncate">{r.name || '—'}</span>
                       <span className="text-ink-muted">{r.enroll_number}</span>
                     </div>
                   ))}
                   {rows.length > 8 && (
-                    <div className="px-3.5 py-1.5 text-[11.5px] text-ink-muted border-t border-[var(--color-hairline)]">
+                    <div className="px-3.5 py-1.5 text-caption text-ink-muted border-t border-[var(--color-hairline)]">
                       +{rows.length - 8} more
                     </div>
                   )}
@@ -113,7 +113,7 @@ export function ImportEmployeesModal({ open, onClose, onImported }) {
             )}
 
             {missingRequired && (
-              <div className="text-[12.5px] text-mauve">
+              <div className="text-body text-mauve">
                 CSV must include columns: {REQUIRED.join(', ')}
               </div>
             )}
@@ -135,18 +135,18 @@ export function ImportEmployeesModal({ open, onClose, onImported }) {
           <>
             <div className="flex flex-col gap-1.5 max-h-64 overflow-y-auto">
               {results.map((r, i) => (
-                <div key={i} className="flex items-center gap-2 text-[13px]">
+                <div key={i} className="flex items-center gap-2 text-body">
                   {r.ok ? (
                     <CheckCircle2 size={14} className="text-sage shrink-0" strokeWidth={2} />
                   ) : (
                     <XCircle size={14} className="text-mauve shrink-0" strokeWidth={2} />
                   )}
                   <span className="text-ink truncate">{r.row.name}</span>
-                  {!r.ok && <span className="text-mauve text-[11.5px] truncate">— {r.error}</span>}
+                  {!r.ok && <span className="text-mauve text-caption truncate">— {r.error}</span>}
                 </div>
               ))}
             </div>
-            <div className="text-[12.5px] text-ink-muted">
+            <div className="text-body text-ink-muted">
               {results.filter((r) => r.ok).length} of {results.length} imported successfully
             </div>
             <div className="flex items-center justify-end pt-1">

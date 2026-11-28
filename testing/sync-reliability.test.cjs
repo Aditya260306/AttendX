@@ -15,12 +15,16 @@ function fixture(options = {}) {
     const q = {
       select() { return this; }, eq(key, value) { if (key === 'work_date') date = value; return this; },
       gte() { return this; }, lte() { return this; }, order() { return this; }, neq() { return this; }, limit() { return this; },
-      single() { return this; }, maybeSingle() { return this; },
+      single() { return this; }, maybeSingle() { return this; }, range() { return this; },
       update(value) { mutation = value; return this; }, upsert(value) { rows = value; return this; },
       then(resolve, reject) {
         let data = [], error = null;
-        if (table === 'devices') data = mutation ? [] : { last_sync: '2026-11-13T17:00:00Z' };
-        if (table === 'employees') { dates.push(date); data = []; }
+        if (table === 'devices') data = mutation ? [] : options.devices ?? { last_sync: '2026-11-13T17:00:00Z' };
+        if (table === 'employees') { dates.push(date); data = options.employees ?? []; }
+        if (table === 'attendance_rules') data = options.rules ?? null;
+        if (table === 'raw_punches' && !rows) data = options.punches ?? [];
+        if (table === 'holidays') data = null;
+        if (table === 'daily_attendance' && rows) writes.push({ table, rows });
         if (table === 'raw_punches' && rows) {
           writes.push({ table, rows });
           data = options.duplicates ? [] : rows;
@@ -92,6 +96,29 @@ test('successful empty fetch advances checkpoint; offline fetch does not', async
   assert.equal(writes.filter(w => w.mutation?.last_sync).length, 1);
   await assert.rejects(service.syncAttendanceIncremental({ getAttendances: async () => { throw new Error('offline'); } }, 2, 'factory'));
   assert.equal(writes.filter(w => w.mutation?.last_sync).length, 1);
+});
+
+test('agent marks lateness using each employee’s device cutoff or company grace', async () => {
+  const { service, writes } = fixture({
+    rules: { shift_start: '09:00:00', grace_period_minutes: 15 },
+    devices: [
+      { id: 'factory', shift_start: '09:00:00', late_after: '09:10:00' },
+      { id: 'office', shift_start: '10:00:00', late_after: '10:10:00' },
+      { id: 'legacy', shift_start: '09:00:00' },
+    ],
+    employees: ['factory', 'office', 'legacy', 'factory'].map((id, index) => ({ enroll_number: index + 1, primary_device_id: id })),
+    punches: ['09:10:01', '10:10:00', '09:11:00', '09:10:00'].map((time, index) => ({
+      enroll_number: index + 1, punch_time: `2026-11-13 ${time}`,
+    })),
+  });
+  await service.computeDailyAttendance('2026-11-13');
+  const rows = writes.find((write) => write.table === 'daily_attendance').rows;
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].is_late, true);
+  assert.equal(rows[0].late_by_mins, 10);
+  assert.equal(rows[1].is_late, false);
+  assert.equal(rows[2].is_late, false);
+  assert.equal(rows[3].is_late, false);
 });
 
 test('ordinary employee removal never queues physical device deletion', async () => {

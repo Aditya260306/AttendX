@@ -29,7 +29,6 @@ export function BulkPunchModal({ open, onClose, selectedCells, onSaved }) {
           in_time: inFull,
           out_time: outFull,
           total_hours: Number(hours.toFixed(2)),
-          is_late: false,
         }).catch(() => null);
       });
 
@@ -48,7 +47,7 @@ export function BulkPunchModal({ open, onClose, selectedCells, onSaved }) {
     <Modal open={open} onClose={onClose} title={`Bulk Manual Punch (${selectedCells.size} cells)`} width={400}>
       <div className="flex flex-col gap-4">
         {error && (
-          <div className="p-3 rounded-control bg-mauve/10 text-mauve text-[13px]">
+          <div className="p-3 rounded-control bg-mauve/10 text-mauve text-body">
             {error}
           </div>
         )}

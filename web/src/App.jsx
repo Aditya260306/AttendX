@@ -13,8 +13,8 @@ const Employees = lazy(() => import('./pages/Employees'));
 const EmployeeProfile = lazy(() => import('./pages/EmployeeProfile'));
 const Devices = lazy(() => import('./pages/Devices'));
 const Payroll = lazy(() => import('./pages/Payroll'));
-const Reports = lazy(() => import('./pages/Reports'));
 const Settings = lazy(() => import('./pages/Settings'));
+const Backstage = lazy(() => import('./pages/Backstage'));
 const PrintSlips = lazy(() => import('./pages/PrintSlips'));
 const PrintRegister = lazy(() => import('./pages/PrintRegister'));
 
@@ -61,8 +61,9 @@ export default function App() {
           <Route path="/employees/:id" element={<EmployeeProfile />} />
           <Route path="/devices" element={<Devices />} />
           <Route path="/payroll" element={<Payroll />} />
-          <Route path="/reports" element={<Reports />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/file" element={<Backstage />} />
+          <Route path="/file/:section" element={<Backstage />} />
         </Routes>
         </Suspense>
         </PageErrorBoundary>

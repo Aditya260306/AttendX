@@ -53,20 +53,20 @@ export default function Employees() {
 
   const [formTarget, setFormTarget] = useState(undefined); // null = new
   const [importOpen, setImportOpen] = useState(false);
-  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkTargets, setBulkTargets] = useState([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [confirm, setConfirm] = useState(null); // { type, employees }
   const [working, setWorking] = useState(false);
   const rowMenu = useMenu();
   const sortMenu = useMenu();
-  const [menuFor, setMenuFor] = useState(null);
+  const [menuItems, setMenuItems] = useState([]);
 
   const { data: empRaw, loading, refetch: refetchEmployees } = useQuery(CK.employees, () => api.getEmployees(), { ttl: 5 * 60_000 });
   const { data: devRaw } = useQuery(CK.devices, () => api.getDevices(), { ttl: 5 * 60_000 });
   const employees = useMemo(() => (empRaw?.data ?? []).filter((e) => !e.is_deleted), [empRaw]);
   const devices = useMemo(() => devRaw?.data ?? [], [devRaw]);
   const deviceById = useMemo(() => Object.fromEntries(devices.map((d) => [d.id, d])), [devices]);
-  const reload = () => { invalidate.employees(); refetchEmployees(); };
+  const reload = () => { invalidate.employees(); invalidate.attendance(); return refetchEmployees(); };
 
   const departments = useMemo(() => [...new Set(employees.map((e) => e.department).filter(Boolean))].sort(), [employees]);
 
@@ -89,51 +89,105 @@ export default function Employees() {
     return [...out].sort((a, b) => (sortDesc ? -1 : 1) * by(a, b));
   }, [employees, search, department, status, deviceFilter, sortBy, sortDesc]);
 
-  const picked = useMemo(() => employees.filter((e) => selected.has(e.id)), [employees, selected]);
+  const picked = useMemo(() => list.filter((e) => selected.has(e.id)), [list, selected]);
   const allChecked = list.length > 0 && list.every((e) => selected.has(e.id));
   const toggle = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const sortOn = (key) => { if (sortBy === key) setSortDesc((v) => !v); else { setSortBy(key); setSortDesc(false); } };
 
   // ── Actions ──
-  const setActive = async (emps, active) => {
+  const runEmployeeChanges = async (emps, change, verb) => {
     setWorking(true);
-    const results = await Promise.allSettled(emps.map((e) => api.updateEmployee(e.id, { is_active: active })));
-    const failed = results.filter((r) => r.status === 'rejected').length;
-    setWorking(false);
-    reload();
-    if (failed) toast.error(`${failed} could not be updated`); else toast.success(`${emps.length} employee${emps.length === 1 ? '' : 's'} ${active ? 'activated' : 'deactivated'}`);
+    const failed = [];
+    try {
+      for (let i = 0; i < emps.length; i += 6) {
+        const batch = emps.slice(i, i + 6);
+        const results = await Promise.allSettled(batch.map((employee) => change(employee.id)));
+        results.forEach((result, j) => {
+          if (result.status === 'rejected') failed.push({ employee: batch[j], reason: result.reason });
+        });
+      }
+      const failedIds = new Set(failed.map(({ employee }) => employee.id));
+      const succeeded = emps.filter((e) => !failedIds.has(e.id));
+      setSelected((current) => {
+        const next = new Set(current);
+        succeeded.forEach((e) => next.delete(e.id));
+        failed.forEach(({ employee }) => next.add(employee.id));
+        return next;
+      });
+      await reload();
+      if (failed.length) toast.error(`${succeeded.length} ${verb}. ${failed.length} failed: ${failed[0].reason?.message || 'Update failed'}`);
+      else toast.success(`${succeeded.length} employee${succeeded.length === 1 ? '' : 's'} ${verb}`);
+      return failed.map(({ employee }) => employee);
+    } finally {
+      setWorking(false);
+    }
   };
 
+  const updateEmployees = (emps, fields) => runEmployeeChanges(emps, (id) => api.updateEmployee(id, fields), 'updated');
   const remove = async (emps) => {
-    setWorking(true);
-    const results = await Promise.allSettled(emps.map((e) => api.deleteEmployee(e.id)));
-    const failed = emps.filter((_, i) => results[i].status === 'rejected');
-    setWorking(false);
+    await runEmployeeChanges(emps, (id) => api.deleteEmployee(id), 'removed from the list');
     setConfirm(null);
-    setSelected(new Set(failed.map((e) => e.id)));
-    reload();
-    if (failed.length) toast.error(`${emps.length - failed.length} removed; ${failed.length} failed and stay selected`);
-    else toast.success(`${emps.length} employee${emps.length === 1 ? '' : 's'} removed from the list — attendance history is kept`);
   };
 
   const devicePush = async (emps, action) => {
     setWorking(true);
+    let queued = 0;
+    const skipped = [];
     try {
-      const res = await api.devicePush(emps.map((e) => e.id), action);
+      for (let i = 0; i < emps.length; i += 500) {
+        const res = await api.devicePush(emps.slice(i, i + 500).map((e) => e.id), action);
+        queued += res.queued;
+        skipped.push(...(res.skipped || []));
+      }
       setConfirm(null);
-      const verb = action === 'add' ? 'put on' : 'taken off';
-      toast.success(`${res.queued} employee${res.queued === 1 ? '' : 's'} will be ${verb} their device at the next agent check`);
-      if (res.skipped?.length) toast.error(`No device set for: ${res.skipped.slice(0, 4).join(', ')}${res.skipped.length > 4 ? ` +${res.skipped.length - 4}` : ''}`);
-    } catch (e) { toast.error(e.message); } finally { setWorking(false); }
+      if (queued) toast.success(`${queued} device ${action === 'add' ? 'enrolment' : 'removal'} command(s) queued`);
+      if (skipped.length) toast.error(`No active device for: ${skipped.slice(0, 4).join(', ')}${skipped.length > 4 ? ` +${skipped.length - 4}` : ''}`);
+    } catch (e) {
+      setConfirm(null);
+      toast.error(queued ? `${queued} commands queued before the request failed: ${e.message}` : e.message);
+    } finally {
+      setWorking(false);
+    }
   };
 
-  const exportCsv = () => {
-    const rows = picked.length ? picked : list;
-    downloadCSV(`employees${picked.length ? '-selected' : ''}-${todayISO()}.csv`, toCSV(rows, EXPORT_COLUMNS));
+  const exportCsv = (rows, isSelection = true) => {
+    downloadCSV(`employees${isSelection ? '-selected' : ''}-${todayISO()}.csv`, toCSV(rows, EXPORT_COLUMNS));
   };
 
   const anchorOf = (e) => { const r = e?.currentTarget?.getBoundingClientRect?.(); return r ? { x: r.left, y: r.bottom + 4 } : { x: 300, y: 160 }; };
-  const one = picked.length === 1 ? picked[0] : null;
+  const actionsFor = (targets) => {
+    if (!targets.length) return [];
+    const one = targets.length === 1 ? targets[0] : null;
+    const toggleAction = (label, icon, field, value) => {
+      const affected = targets.filter((employee) => (employee[field] !== false) !== value);
+      return { label, icon, disabled: working || !affected.length, onClick: () => updateEmployees(affected, { [field]: value }) };
+    };
+    const canQueue = targets.some((employee) => {
+      const device = deviceById[employee.primary_device_id];
+      return device && device.is_active !== false;
+    });
+    return [
+      ...(one ? [{ label: 'Open profile', icon: 'account', onClick: () => navigate(`/employees/${one.id}`) }] : []),
+      { label: one ? 'Edit details' : `Bulk edit ${targets.length} employees`, icon: 'edit', disabled: working, onClick: () => one ? setFormTarget(one) : setBulkTargets(targets) },
+      toggleAction('Activate', 'user-check', 'is_active', true),
+      toggleAction('Deactivate', 'user-minus', 'is_active', false),
+      { type: 'separator' },
+      toggleAction('Enable attendance tracking', 'calendar-check', 'track_attendance', true),
+      toggleAction('Disable attendance tracking', 'calendar-x', 'track_attendance', false),
+      toggleAction('Enable overtime eligibility', 'overtime', 'overtime_eligible', true),
+      toggleAction('Disable overtime eligibility', 'overtime-off', 'overtime_eligible', false),
+      { type: 'separator' },
+      { label: 'Push to device', icon: 'upload', disabled: working || !canQueue, onClick: () => devicePush(targets, 'add') },
+      { label: 'Remove from device…', icon: 'user-minus', disabled: working || !canQueue, onClick: () => setConfirm({ type: 'unenroll', employees: targets }) },
+      { label: 'Export selected (CSV)', icon: 'export', onClick: () => exportCsv(targets) },
+      { label: 'Delete…', icon: 'trash', danger: true, disabled: working, onClick: () => setConfirm({ type: 'delete', employees: targets }) },
+    ];
+  };
+  const openActions = (targets, position) => {
+    setMenuItems(actionsFor(targets));
+    rowMenu.openAt(position.x, position.y);
+  };
+  const rowTargets = (employee) => picked.some((item) => item.id === employee.id) ? picked : [employee];
   const activeCount = employees.filter((e) => e.is_active !== false).length;
 
   usePageChrome({
@@ -143,18 +197,14 @@ export default function Employees() {
       { label: 'New', items: [
         { label: 'Add employee', icon: 'user-plus', primary: true, onClick: () => setFormTarget(null) },
         { label: 'Import', icon: 'import', size: 'small', onClick: () => setImportOpen(true), title: 'Add many from a CSV file' },
-        { label: 'Export', icon: 'export', size: 'small', onClick: exportCsv, title: picked.length ? 'Export the selected employees (CSV)' : 'Export this list (CSV)' },
+        { label: 'Export', icon: 'export', size: 'small', onClick: () => exportCsv(picked.length ? picked : list, Boolean(picked.length)), title: picked.length ? 'Export the selected employees (CSV)' : 'Export this list (CSV)' },
       ] },
       { label: 'Selection', items: [
-        { label: picked.length > 1 ? `Edit ${picked.length}` : 'Edit', icon: 'edit', size: 'small', disabled: !picked.length, onClick: () => (one ? setFormTarget(one) : setBulkOpen(true)), title: picked.length > 1 ? 'Set device or department for all selected' : 'Edit details' },
-        { label: picked.length && picked.every((e) => e.is_active === false) ? 'Activate' : 'Deactivate', icon: picked.length && picked.every((e) => e.is_active === false) ? 'user-check' : 'user-minus', size: 'small', disabled: !picked.length,
-          onClick: () => setActive(picked, picked.every((e) => e.is_active === false)) },
-        { label: 'Delete', icon: 'trash', size: 'small', disabled: !picked.length, onClick: () => setConfirm({ type: 'delete', employees: picked }) },
+        { label: picked.length ? `Actions (${picked.length})` : 'Actions', icon: 'more', size: 'small', disabled: working || !picked.length, onClick: (event) => openActions(picked, anchorOf(event)) },
+        { label: 'Clear selection', icon: 'close', size: 'small', disabled: working || !selected.size, onClick: () => setSelected(new Set()) },
       ] },
       { label: 'Devices', items: [
         { label: 'Compare with devices', icon: 'fingerprint', onClick: () => setCompareOpen(true), title: 'See who is on each device and who is missing' },
-        { label: 'Push to device', icon: 'upload', size: 'small', disabled: !picked.length, onClick: () => devicePush(picked, 'add'), title: 'Put the selected employees on their device' },
-        { label: 'Remove from device', icon: 'user-minus', size: 'small', disabled: !picked.length, onClick: () => setConfirm({ type: 'unenroll', employees: picked }) },
       ] },
       { label: 'View', items: [
         { label: 'Sort', icon: 'sort', size: 'small', onClick: (e) => { const p = anchorOf(e); sortMenu.openAt(p.x, p.y); } },
@@ -183,7 +233,7 @@ export default function Employees() {
         <Dropdown value={department} onChange={setDepartment} width={200} options={[{ value: '', label: 'Department: All' }, ...departments.map((d) => ({ value: d, label: d }))]} />
         <Dropdown value={deviceFilter} onChange={setDeviceFilter} width={180} options={[{ value: '', label: 'Device: All' }, ...devices.map((d) => ({ value: d.id, label: d.name })), { value: 'none', label: 'No device' }]} />
         <Dropdown value={status} onChange={setStatus} width={160} options={[{ value: 'active', label: 'Status: Active' }, { value: 'inactive', label: 'Status: Inactive' }, { value: '', label: 'Status: All' }]} />
-        <span className="ml-auto text-body text-text-tertiary">{list.length} shown</span>
+        <span className="ml-auto text-body text-text-tertiary">{list.length} shown{picked.length ? ` · ${picked.length} selected` : ''}</span>
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto mx-4 sm:mx-6 mb-4 rounded-card border border-border">
@@ -218,7 +268,10 @@ export default function Employees() {
               const inactive = e.is_active === false;
               return (
                 <tr key={e.id} style={rowDelay(i)} onClick={() => navigate(`/employees/${e.id}`)}
-                  onContextMenu={(ev) => { ev.preventDefault(); setMenuFor(e); rowMenu.openAt(ev.clientX, ev.clientY); }}
+                  onContextMenu={(ev) => {
+                    ev.preventDefault();
+                    openActions(rowTargets(e), ev.clientX || ev.clientY ? { x: ev.clientX, y: ev.clientY } : anchorOf(ev));
+                  }}
                   className={`animate-rise cursor-pointer ${sel ? 'bg-selected' : 'hover:bg-subtle'}`}>
                   <td className="pl-3 py-2 border-b border-border" onClick={(ev) => ev.stopPropagation()}>
                     <input type="checkbox" aria-label={`Select ${e.name}`} checked={sel} onChange={() => toggle(e.id)} className="size-4 accent-[var(--color-brand)]" />
@@ -242,7 +295,7 @@ export default function Employees() {
                   </td>
                   <td className="pr-2 py-2 border-b border-border text-right" onClick={(ev) => ev.stopPropagation()}>
                     <button type="button" title="More" className="p-1 rounded-control text-text-secondary hover:bg-hover"
-                      onClick={(ev) => { setMenuFor(e); const r = ev.currentTarget.getBoundingClientRect(); rowMenu.openAt(r.right - 200, r.bottom + 4); }}>
+                      onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); openActions(rowTargets(e), { x: r.right - 240, y: r.bottom + 4 }); }}>
                       <Icon name="more" size={16} />
                     </button>
                   </td>
@@ -253,25 +306,18 @@ export default function Employees() {
         </table>
       </div>
 
-      <Menu open={rowMenu.open} onClose={() => rowMenu.setOpen(false)} position={rowMenu.position} width={200}
-        items={menuFor ? [
-          { label: 'Open profile', icon: 'account', onClick: () => navigate(`/employees/${menuFor.id}`) },
-          { label: 'Edit details', icon: 'edit', onClick: () => setFormTarget(menuFor) },
-          { label: menuFor.is_active === false ? 'Activate' : 'Deactivate', icon: menuFor.is_active === false ? 'user-check' : 'user-minus', onClick: () => setActive([menuFor], menuFor.is_active === false) },
-          { type: 'separator' },
-          { label: 'Push to device', icon: 'upload', onClick: () => devicePush([menuFor], 'add') },
-          { label: 'Remove from device', icon: 'user-minus', onClick: () => setConfirm({ type: 'unenroll', employees: [menuFor] }) },
-          { type: 'separator' },
-          { label: 'Delete', icon: 'trash', danger: true, onClick: () => setConfirm({ type: 'delete', employees: [menuFor] }) },
-        ] : []} />
+      <Menu open={rowMenu.open} onClose={() => rowMenu.setOpen(false)} position={rowMenu.position}
+        width={240} items={menuItems} focusOnOpen />
       <Menu open={sortMenu.open} onClose={() => sortMenu.setOpen(false)} position={sortMenu.position} width={190}
         items={SORTS.map((s) => ({ label: s.label, icon: sortBy === s.value ? (sortDesc ? 'sort-desc' : 'sort-asc') : undefined, onClick: () => sortOn(s.value) }))} />
 
       <EmployeeFormModal open={formTarget !== undefined} onClose={() => setFormTarget(undefined)} employee={formTarget} onSaved={reload} />
       <ImportEmployeesModal open={importOpen} onClose={() => setImportOpen(false)} onImported={reload} />
       <EmployeeDeviceSyncModal open={compareOpen} onClose={() => setCompareOpen(false)} devices={devices} onChanged={reload} />
-      <BulkEditEmployeesModal open={bulkOpen} onClose={() => setBulkOpen(false)} selectedIds={selected}
-        onAssigned={() => { setSelected(new Set()); reload(); }} />
+      {bulkTargets.length > 0 && (
+        <BulkEditEmployeesModal count={bulkTargets.length} devices={devices} saving={working} onClose={() => setBulkTargets([])}
+          onSave={async (fields) => setBulkTargets(await updateEmployees(bulkTargets, fields))} />
+      )}
 
       <ConfirmDialog
         open={confirm?.type === 'delete'}

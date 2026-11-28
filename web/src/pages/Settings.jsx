@@ -1,3 +1,4 @@
+import { Menu, useContextMenu } from '../components/ui/Menu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { motion } from 'framer-motion';
@@ -29,7 +30,6 @@ function fromRules(r = {}) {
     weekend_days: [...(r.weekend_days || ['Sunday'])].sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b)),
     working_hours_per_day: String(r.working_hours_per_day ?? 8),
     ot_min_minutes: String(r.ot_min_minutes ?? 30),
-    overtime_rate: String(r.overtime_rate ?? 1),
   };
 }
 
@@ -67,7 +67,7 @@ function General({ rules, form, setForm }) {
         </div>
         <div className="flex gap-2 px-3 py-2 rounded-control bg-input text-caption text-text-secondary">
           <Icon name="info" size={16} />
-          <span>{lateAfter ? <>Employees arriving after <b className="text-text">{lateAfter}</b> are marked late. </> : null}Devices with their own shift (Devices → Edit) use that shift instead.</span>
+          <span>{lateAfter ? <>The default late cutoff is <b className="text-text">{lateAfter}</b>. </> : null}Set a device’s reporting time or late cutoff under Devices → Edit.</span>
         </div>
       </Card>
 
@@ -84,16 +84,15 @@ function General({ rules, form, setForm }) {
       </Card>
 
       <Card icon="overtime" title="Overtime" index={3}>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 gap-3">
           <Field label="After (hours / day)"><Input type="number" min={1} max={16} step="0.5" value={form.working_hours_per_day} onChange={set('working_hours_per_day')} /></Field>
           <Field label="Minimum (minutes)">
             <Input type="number" min={0} max={240} value={form.ot_min_minutes} disabled={!hasOtMin} title={hasOtMin ? '' : 'Available after database update 008'} onChange={set('ot_min_minutes')} />
           </Field>
-          <Field label="Rate (×)"><Input type="number" min={0} max={5} step="0.25" value={form.overtime_rate} onChange={set('overtime_rate')} /></Field>
         </div>
         <div className="text-caption text-text-tertiary">
           Hours beyond {Number(form.working_hours_per_day) || 8} h a day count when they add up to at least {Number(form.ot_min_minutes) || 0} minutes,
-          paid at {Number(form.overtime_rate) || 1}× the hourly rate (salary ÷ 30 ÷ {Number(form.working_hours_per_day) || 8}). Only for eligible employees, at devices that count overtime.
+          paid at monthly salary ÷ 30 ÷ 9 per hour. Only for eligible employees, at devices that count overtime.
         </div>
       </Card>
 
@@ -106,6 +105,7 @@ function General({ rules, form, setForm }) {
 }
 
 function Holidays({ year, setYear, holidays, loading, onChanged, formRef }) {
+  const holidayMenu = useContextMenu();
   const [draft, setDraft] = useState({ holiday_date: '', holiday_name: '' });
   const [editing, setEditing] = useState(null); // holiday being edited
   const [busy, setBusy] = useState(false);
@@ -162,7 +162,12 @@ function Holidays({ year, setYear, holidays, loading, onChanged, formRef }) {
         {holidays.map((h, i) => {
           const d = new Date(`${String(h.holiday_date).slice(0, 10)}T00:00:00`);
           return (
-            <div key={h.id} style={rowDelay(i, 30)} className={`animate-rise group flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-b-0 ${editing?.id === h.id ? 'bg-selected' : 'hover:bg-subtle'}`}>
+            <div key={h.id}
+              onContextMenu={(event) => holidayMenu.openFor(event, [
+                { label: 'Edit holiday', icon: 'edit', onClick: () => startEdit(h) },
+                { label: 'Remove holiday…', icon: 'trash', danger: true, disabled: busy, onClick: () => setToDelete(h) },
+              ])}
+              style={rowDelay(i, 30)} className={`animate-rise group flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-b-0 ${editing?.id === h.id ? 'bg-selected' : 'hover:bg-subtle'}`}>
               <div className="w-10 py-1 rounded-control bg-brand-subtle text-link text-center leading-none">
                 <div className="text-caption font-semibold">{d.toLocaleDateString('en-IN', { month: 'short' }).toUpperCase()}</div>
                 <div className="text-title-lg font-semibold">{d.getDate()}</div>
@@ -178,6 +183,7 @@ function Holidays({ year, setYear, holidays, loading, onChanged, formRef }) {
         })}
       </section>
 
+      <Menu {...holidayMenu.menuProps} />
       <ConfirmDialog open={Boolean(toDelete)} onClose={() => setToDelete(null)} title={`Remove ${toDelete?.holiday_name}?`}
         message="If the day has passed, it is recalculated — anyone who didn't punch that day becomes absent."
         confirmLabel="Remove" danger loading={busy} onConfirm={remove} />
@@ -214,7 +220,6 @@ export default function Settings() {
           grace_period_minutes: Number(form.grace_period_minutes) || 0,
           weekend_days: form.weekend_days,
           working_hours_per_day: Number(form.working_hours_per_day) || 8,
-          overtime_rate: Number(form.overtime_rate) || 1,
           ...(rules && 'ot_min_minutes' in rules ? { ot_min_minutes: Number(form.ot_min_minutes) || 0 } : {}),
         }),
       ]);

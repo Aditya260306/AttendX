@@ -185,12 +185,12 @@ export function EmployeeFormModal({ open, onClose, employee, onSaved }) {
             <div className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
           </div>
           <div>
-            <div className="text-[13px] font-medium text-ink">Overtime eligible</div>
-            <div className="text-[11.5px] text-ink-muted">Include in overtime pay calculation</div>
+            <div className="text-body font-medium text-ink">Overtime eligible</div>
+            <div className="text-caption text-ink-muted">Include in overtime pay calculation</div>
           </div>
         </label>
 
-        {error && <div className="text-[13px] text-mauve">{error}</div>}
+        {error && <div className="text-body text-mauve">{error}</div>}
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose} disabled={saving}>

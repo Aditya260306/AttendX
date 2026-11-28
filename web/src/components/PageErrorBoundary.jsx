@@ -8,8 +8,8 @@ export class PageErrorBoundary extends Component {
   render() {
     if (!this.state.failed) return this.props.children;
     return <div role="alert" className="p-10 space-y-4 max-w-xl">
-      <h1 className="font-serif text-[28px] text-ink">This page couldn’t load</h1>
-      <p className="text-[14px] text-ink-secondary">Reload to try again. If the problem continues, share the error from the browser console.</p>
+      <h1 className="font-semibold text-[28px] text-ink">This page couldn’t load</h1>
+      <p className="text-title text-ink-secondary">Reload to try again. If the problem continues, share the error from the browser console.</p>
       <Button variant="primary" onClick={() => window.location.reload()}>Reload page</Button>
     </div>;
   }

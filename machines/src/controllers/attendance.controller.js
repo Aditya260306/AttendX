@@ -1,5 +1,5 @@
 const { supabase } = require('../config/supabase');
-const { recomputeRange } = require('../services/attendance-calc');
+const { arrivalLateness, recomputeRange } = require('../services/attendance-calc');
 const { fetchAll } = require('../utils/attendance-utils');
 const { validateRange } = require('../utils/date-range');
 
@@ -106,8 +106,25 @@ exports.getEmployeeAttendance = async (req, res) => {
 // Get raw punches
 exports.getRawPunches = async (req, res) => {
   try {
-    const { enroll_number, work_date, device_id } = req.query;
+    const { enroll_number, work_date, device_id, from, to } = req.query;
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 500);
+
+    // Date range export (File → Export → Raw punch log): every punch, read in pages.
+    if (from || to) {
+      validateRange(from, to); // throws a 400 for bad dates
+      if ((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 86400000 > 62) {
+        return res.status(400).json({ success: false, error: 'Choose at most 62 days at a time' });
+      }
+      const rows = await fetchAll(() => {
+        let q = supabase.from('raw_punches').select('*')
+          .gte('punch_time', `${from} 00:00:00`).lte('punch_time', `${to} 23:59:59`)
+          .order('punch_time', { ascending: true }).order('id', { ascending: true });
+        if (enroll_number) q = q.eq('enroll_number', enroll_number);
+        if (device_id) q = q.eq('device_id', device_id);
+        return q;
+      });
+      return res.json({ success: true, count: rows.length, data: rows });
+    }
 
     let query = supabase
       .from('raw_punches')
@@ -361,15 +378,26 @@ exports.upsertDailyAttendance = async (req, res) => {
       });
     }
 
-    // A late in-time (after late arrival time + grace) marks the day late. The status the
-    // admin picked is kept as is — a manual edit is never turned into a half-day.
-    if (in_time && status === 'present' && is_late === undefined) {
-      const { data: rules } = await supabase.from('attendance_rules').select('late_arrival_time, grace_period_minutes')
-        .order('created_at', { ascending: true }).limit(1).maybeSingle();
-      const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
-      if (rules?.late_arrival_time && /^\d{2}:\d{2}/.test(String(in_time).slice(11, 16))) {
-        is_late = toMin(String(in_time).slice(11, 16)) > toMin(rules.late_arrival_time) + (Number(rules.grace_period_minutes) || 0);
+    // Calculate the late flag for entered punch times while keeping the chosen status.
+    let lateBy;
+    if (in_time && status !== 'absent' && is_late === undefined) {
+      const [rulesRes, employeeRes] = await Promise.all([
+        supabase.from('attendance_rules').select('*').order('created_at', { ascending: true }).limit(1).maybeSingle(),
+        supabase.from('employees').select('primary_device_id').eq('enroll_number', enroll_number).eq('is_deleted', false).maybeSingle(),
+      ]);
+      if (rulesRes.error) throw rulesRes.error;
+      if (employeeRes.error) throw employeeRes.error;
+      const rules = rulesRes.data || {};
+      let device;
+      if (employeeRes.data?.primary_device_id) {
+        const result = await supabase.from('devices').select('*').eq('id', employeeRes.data.primary_device_id).maybeSingle();
+        if (result.error) throw result.error;
+        device = result.data;
       }
+      const shift = device?.shift_start || rules.shift_start || rules.late_arrival_time || '09:00:00';
+      const lateness = arrivalLateness(in_time, shift, rules.grace_period_minutes ?? rules.grace_period_mins ?? 15, device?.late_after);
+      is_late = lateness.isLate;
+      lateBy = lateness.lateBy;
     }
 
     // Check existing record for modification history
@@ -389,7 +417,8 @@ exports.upsertDailyAttendance = async (req, res) => {
         existing.status !== status ||
         (existing.in_time || '') !== (in_time || '') ||
         (existing.out_time || '') !== (out_time || '') ||
-        existing.total_hours !== (total_hours ?? 0)
+        existing.total_hours !== (total_hours ?? 0) ||
+        existing.is_late !== (is_late ?? false)
       ) {
         newHistory = Array.isArray(existing.modification_history) ? [...existing.modification_history] : [];
         newHistory.push({
@@ -398,6 +427,7 @@ exports.upsertDailyAttendance = async (req, res) => {
           out_time: existing.out_time,
           total_hours: existing.total_hours,
           is_late: existing.is_late,
+          late_by_mins: existing.late_by_mins,
           modified_at: new Date().toISOString()
         });
         isModified = true;
@@ -418,6 +448,7 @@ exports.upsertDailyAttendance = async (req, res) => {
           out_time: out_time || null,
           total_hours: total_hours ?? 0,
           is_late: is_late ?? false,
+          late_by_mins: lateBy ?? (is_late ? existing?.late_by_mins ?? 0 : 0),
           discard_overtime: discard_overtime ?? false,
           is_modified: isModified,
           modification_history: newHistory,
@@ -636,6 +667,7 @@ exports.rewindAttendance = async (req, res) => {
         out_time: previousState.out_time,
         total_hours: previousState.total_hours,
         is_late: previousState.is_late,
+        late_by_mins: previousState.late_by_mins ?? 0,
         is_modified: isModified,
         modification_history: history,
         computed_at: new Date().toISOString()

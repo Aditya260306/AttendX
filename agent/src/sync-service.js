@@ -559,7 +559,7 @@ async function computeDailyAttendance(dateStr) {
   if (rulesError) throw rulesError;
 
   const shiftStart   = rules?.shift_start || rules?.late_arrival_time || '09:00:00';
-  const graceMins    = rules?.grace_period_mins ?? rules?.grace_period_minutes ?? 15;
+  const graceMins    = rules?.grace_period_minutes ?? rules?.grace_period_mins ?? 15;
   const halfDayHrs   = rules?.half_day_threshold_hrs ?? 4.5;
   
   const rawWeekendDays = rules?.weekend_days || ['Sunday'];
@@ -586,12 +586,9 @@ async function computeDailyAttendance(dateStr) {
   // Build a device-to-shift lookup so employees inherit their device's shift
   const { data: devices, error: devicesError } = await supabase
     .from('devices')
-    .select('id, shift_start');
+    .select('*');
   if (devicesError) throw devicesError;
-  const deviceShiftMap = {};
-  for (const d of (devices || [])) {
-    if (d.shift_start) deviceShiftMap[d.id] = d.shift_start;
-  }
+  const devicesById = Object.fromEntries((devices || []).map((d) => [d.id, d]));
 
   // Read in pages: the API returns at most 1,000 rows per request.
   const punches = [];
@@ -660,27 +657,20 @@ async function computeDailyAttendance(dateStr) {
     
     const empPunches = empPunchesRaw.map(p => p.punch_time);
     // Priority: device shift → global attendance rule shift
-    const empShiftStart = deviceShiftMap[emp.primary_device_id] || shiftStart;
+    const device = devicesById[emp.primary_device_id];
+    const empShiftStart = device?.shift_start || shiftStart;
+    const isOnLeave = onLeave(emp);
 
     let status, inTime = null, outTime = null, totalHours = 0;
     let isLate = false, lateByMins = 0;
 
     if (empPunches.length === 0) {
-      status = holiday ? 'Holiday' : onLeave(emp) ? 'Leave' : isWeekend ? 'Weekend' : 'Absent';
+      status = holiday ? 'Holiday' : isOnLeave ? 'Leave' : isWeekend ? 'Weekend' : 'Absent';
     } else if (empPunches.length === 1) {
       // ── Single punch: mark as Present (No Out) ──
       inTime = empPunches[0];
       outTime = null;
       totalHours = 0;
-
-      // Still calculate late status based on in-time
-      const inDate = new Date(inTime);
-      const shiftParts = empShiftStart.split(':');
-      const shiftDate = new Date(inDate);
-      shiftDate.setHours(parseInt(shiftParts[0]), parseInt(shiftParts[1]), parseInt(shiftParts[2] || 0));
-      const lateMs = inDate - shiftDate;
-      lateByMins = Math.max(0, Math.floor(lateMs / 60000));
-      isLate = lateByMins > graceMins;
 
       status = 'Present (No Out)';
     } else {
@@ -693,15 +683,18 @@ async function computeDailyAttendance(dateStr) {
         totalHours = Math.round(totalHours * 100) / 100;
       }
 
-      const inDate = new Date(inTime);
-      const shiftParts = empShiftStart.split(':');
-      const shiftDate = new Date(inDate);
-      shiftDate.setHours(parseInt(shiftParts[0]), parseInt(shiftParts[1]), parseInt(shiftParts[2] || 0));
-      const lateMs = inDate - shiftDate;
-      lateByMins = Math.max(0, Math.floor(lateMs / 60000));
-      isLate = lateByMins > graceMins;
-
       status = (totalHours > 0 && totalHours < halfDayHrs) ? 'Half Day' : 'Present';
+    }
+
+    if (inTime && !holiday && !isWeekend && !isOnLeave) {
+      const inDate = new Date(inTime);
+      const clock = (time) => {
+        const [hours, minutes, seconds] = time.split(':').map(Number);
+        const value = new Date(inDate);
+        return value.setHours(hours, minutes, seconds || 0, 0);
+      };
+      lateByMins = Math.max(0, Math.floor((inDate - clock(empShiftStart)) / 60000));
+      isLate = device?.late_after ? inDate > clock(device.late_after) : lateByMins > graceMins;
     }
 
     rows.push({

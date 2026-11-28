@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-GB
+reviews:
+  profile: assertive
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - '!docs/design-ref/**'
+    - '!web/src/assets/icons/**'
+    - '!desktop/release/**'
+    - '!desktop/.runtime/**'
+  path_instructions:
+    - path: 'desktop/**'
+      instructions: |
+        Check packaged Windows startup, child-process cleanup, service task lifecycle,
+        Windows quoting and file permissions, and main/renderer credential boundaries.
+    - path: 'agent/**'
+      instructions: |
+        Check device command scope, punch deduplication, reconnect behaviour and sync checkpoints.
+        Check that failed persistence cannot advance a checkpoint.
+    - path: 'machines/**'
+      instructions: |
+        Focus on API authorisation, migrations against existing data, India time,
+        payroll rounding, and handling of finalised and manually edited records.
+    - path: 'web/src/**'
+      instructions: |
+        Check Windows narrow-window layouts, keyboard access, and exact target selection
+        for bulk actions and destructive confirmations.
+chat:
+  auto_reply: true

@@ -30,8 +30,10 @@ export function SalarySlip({ slip, employee, company }) {
   const month = new Date(`${String(slip.payroll_month).slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
   const days = n(slip.total_days) || 30;
   const perDay = n(slip.one_day_salary);
-  const monthly = Math.round(perDay * days);
-  const paidDays = perDay ? Math.round((n(slip.base_salary_earned) / perDay) * 100) / 100 : 0;
+  // Computed slips retain their original basis in the calculation note, including older months.
+  const basis = !slip.is_edited && String(slip.notes || '').match(/^Base ₹([\d,.]+) ÷ (\d+) days × ([\d.]+) paid days/);
+  const monthly = basis ? Number(basis[1].replaceAll(',', '')) : null;
+  const paidDays = basis ? Number(basis[3]) : perDay ? Math.round((n(slip.base_salary_earned) / perDay) * 100) / 100 : 0;
   const otRate = n(slip.overtime_hours) ? n(slip.overtime_amount) / n(slip.overtime_hours) : 0;
   const extra = Array.isArray(slip.extra_lines) ? slip.extra_lines : [];
   const attendance = [
@@ -64,7 +66,7 @@ export function SalarySlip({ slip, employee, company }) {
         <div>
           <Row k="Designation" v={employee?.designation || '—'} />
           <Row k="Pay period" v={month} />
-          <Row k="Monthly salary" v={money(monthly)} />
+          {basis ? <Row k="Monthly salary" v={money(monthly)} /> : <Row k="Day rate" v={money(perDay)} />}
         </div>
       </div>
 
@@ -81,7 +83,7 @@ export function SalarySlip({ slip, employee, company }) {
       <table className="earn">
         <thead><tr><th>Description</th><th>Calculation</th><th className="num">Amount</th></tr></thead>
         <tbody>
-          <tr><td>Basic salary</td><td className="muted">{money(monthly)} ÷ {days} × {paidDays} paid days</td><td className="num">{money(slip.base_salary_earned)}</td></tr>
+          <tr><td>Basic salary</td><td className="muted">{basis ? `${money(monthly)} ÷ ${basis[2]} × ${paidDays} paid days` : `${money(perDay)} per paid day`}</td><td className="num">{money(slip.base_salary_earned)}</td></tr>
           {n(slip.overtime_amount) > 0 && (
             <tr><td>Overtime</td><td className="muted">{n(slip.overtime_hours)} h × {money(otRate)} per hour</td><td className="num">{money(slip.overtime_amount)}</td></tr>
           )}

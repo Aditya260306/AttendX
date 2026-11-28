@@ -1,9 +1,10 @@
 import axios from 'axios';
+import toast from 'react-hot-toast';
 import { cacheInvalidate } from './queryCache';
 import { supabase } from './supabaseClient';
 
 const client = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:1300',
+  baseURL: window.desktop?.config?.apiUrl || import.meta.env.VITE_API_URL || 'http://localhost:1300',
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -53,6 +54,10 @@ client.interceptors.response.use(
   (err) => {
     // Session expired or revoked → back to the sign-in screen.
     if (err.response?.status === 401) supabase.auth.signOut();
+    // No answer at all: the server or the network is down. One notice, not one per request.
+    if (!err.response && err.code !== 'ERR_CANCELED') {
+      toast.error('Couldn’t reach the attendance server — check the office network. Data will load when it’s back.', { id: 'server-offline', duration: 6000 });
+    }
     const message = err.response?.data?.error || err.message || 'Request failed';
     const e = new Error(message);
     e.status = err.response?.status;

@@ -122,8 +122,8 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
         {/* Header */}
         <div className="flex items-start justify-between px-6 pt-6 pb-4 border-b border-[var(--color-hairline)]">
           <div>
-            <h3 className="font-serif text-[19px] text-ink">Sync Attendance</h3>
-            <p className="text-[13px] text-ink-muted mt-1">Recalculate or re-pull attendance for a date range.</p>
+            <h3 className="font-semibold text-display text-ink">Sync Attendance</h3>
+            <p className="text-body text-ink-muted mt-1">Recalculate or re-pull attendance for a date range.</p>
           </div>
           <button
             onClick={onClose}
@@ -179,8 +179,8 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
                   <Icon size={15} strokeWidth={1.75} />
                 </div>
                 <div>
-                  <p className={`text-[13.5px] font-medium ${mode === id ? 'text-sage' : 'text-ink'}`}>{label}</p>
-                  <p className="text-[11.5px] text-ink-muted mt-0.5 leading-snug">{sub}</p>
+                  <p className={`text-body font-medium ${mode === id ? 'text-sage' : 'text-ink'}`}>{label}</p>
+                  <p className="text-caption text-ink-muted mt-0.5 leading-snug">{sub}</p>
                 </div>
               </button>
             ))}
@@ -188,7 +188,7 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
 
           {/* Date range */}
           <div className="space-y-1.5">
-            <label className="text-[12.5px] font-medium text-ink-secondary">Date Range</label>
+            <label className="text-body font-medium text-ink-secondary">Date Range</label>
             <div className="rounded-control border border-[var(--color-hairline-strong)] p-1">
               <DateRangePicker value={range} onChange={setRange} className="border-0 w-full" />
             </div>
@@ -197,7 +197,7 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
           {/* Machine selector — shown for "sync" and "download" modes */}
           {mode !== 'recompute' && (
             <div className="space-y-1.5">
-              <label className="text-[12.5px] font-medium text-ink-secondary">Machine</label>
+              <label className="text-body font-medium text-ink-secondary">Machine</label>
               <Dropdown
                 value={deviceId}
                 onChange={setDeviceId}
@@ -210,7 +210,7 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
           {/* File format — only shown for "download" mode */}
           {mode === 'download' && (
             <div className="space-y-1.5">
-              <label className="text-[12.5px] font-medium text-ink-secondary">File format</label>
+              <label className="text-body font-medium text-ink-secondary">File format</label>
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'csv', label: 'CSV', sub: 'Spreadsheet — with names' },
@@ -225,8 +225,8 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
                         : 'border-[var(--color-hairline-strong)] hover:bg-[var(--color-hairline)]'
                     }`}
                   >
-                    <span className={`text-[13px] font-medium ${fileFormat === id ? 'text-sage' : 'text-ink'}`}>{label}</span>
-                    <span className="text-[11px] text-ink-muted">{sub}</span>
+                    <span className={`text-body font-medium ${fileFormat === id ? 'text-sage' : 'text-ink'}`}>{label}</span>
+                    <span className="text-caption text-ink-muted">{sub}</span>
                   </button>
                 ))}
               </div>
@@ -234,7 +234,7 @@ export function SyncAttendanceModal({ isOpen, onClose, devices = [], onDone, ini
           )}
 
           {/* Info callout */}
-          <div className="text-[12px] text-ink-muted leading-relaxed p-3.5 rounded-control bg-[var(--color-hairline)]">
+          <div className="text-caption text-ink-muted leading-relaxed p-3.5 rounded-control bg-[var(--color-hairline)]">
             {mode === 'recompute' &&
               '⚡ Recompute reads punches already in the database and updates the attendance grid immediately. Use this when punches are present but the grid shows "No record".'}
             {mode === 'sync' &&

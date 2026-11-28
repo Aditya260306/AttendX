@@ -1,3 +1,4 @@
+import { Menu, useContextMenu } from '../ui/Menu';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Pencil, X, Palmtree } from 'lucide-react';
 import { Card, CardHeader } from '../ui/Card';
@@ -21,6 +22,7 @@ const EMPTY = { name: '', start_date: '', end_date: '', paid: true, scope: 'all'
 const fmt = (d) => new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
 export function CompanyLeaves() {
+  const leaveMenu = useContextMenu();
   const year = new Date().getFullYear();
   const { data: leavesRaw, loading, error: loadError, refetch } = useQuery(`leaves:${year}`, () => api.getLeaves(year), { ttl: 60_000 });
   const { data: empRaw } = useQuery(CK.employees, () => api.getEmployees(), { ttl: 5 * 60_000 });
@@ -105,12 +107,12 @@ export function CompanyLeaves() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <span className="text-[12.5px] font-medium text-ink-secondary">Applies to</span>
+            <span className="text-body font-medium text-ink-secondary">Applies to</span>
             <div className="flex flex-wrap gap-1.5">
               {SCOPES.map((s) => (
                 <button key={s.id} type="button"
                   onClick={() => setForm((f) => ({ ...f, scope: s.id, scope_values: [] }))}
-                  className={`h-8 px-3 rounded-control text-[13px] border transition-colors ${form.scope === s.id
+                  className={`h-8 px-3 rounded-control text-body border transition-colors ${form.scope === s.id
                     ? 'bg-sage text-white border-sage' : 'border-[var(--color-hairline-strong)] text-ink-secondary hover:bg-[var(--color-hairline)]'}`}>
                   {s.label}
                 </button>
@@ -119,17 +121,17 @@ export function CompanyLeaves() {
             {form.scope !== 'all' && (
               <div className="max-h-[180px] overflow-y-auto rounded-control border border-[var(--color-hairline)] p-2 grid grid-cols-2 gap-1">
                 {options.map((o) => (
-                  <label key={o.value} className="flex items-center gap-2 text-[13px] text-ink px-1.5 py-1 rounded hover:bg-[var(--color-hairline)] cursor-pointer">
+                  <label key={o.value} className="flex items-center gap-2 text-body text-ink px-1.5 py-1 rounded hover:bg-[var(--color-hairline)] cursor-pointer">
                     <input type="checkbox" className="accent-[var(--color-sage)]" checked={form.scope_values.includes(o.value)} onChange={() => toggleValue(o.value)} />
                     <span className="truncate">{o.label}</span>
                   </label>
                 ))}
-                {!options.length && <div className="text-[12px] text-ink-muted p-2">Nothing to choose from.</div>}
+                {!options.length && <div className="text-caption text-ink-muted p-2">Nothing to choose from.</div>}
               </div>
             )}
           </div>
 
-          <label className="flex items-center gap-2 text-[13px] text-ink cursor-pointer">
+          <label className="flex items-center gap-2 text-body text-ink cursor-pointer">
             <input type="checkbox" className="accent-[var(--color-sage)]" checked={form.paid} onChange={(e) => setForm((f) => ({ ...f, paid: e.target.checked }))} />
             Paid day off
           </label>
@@ -137,8 +139,8 @@ export function CompanyLeaves() {
             <Input value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
           </Field>
 
-          {error && <div className="text-[13px] text-mauve bg-mauve-soft rounded-control px-3 py-2">{error}</div>}
-          {done && <div className="text-[13px] text-sage bg-sage-soft rounded-control px-3 py-2">{done}</div>}
+          {error && <div className="text-body text-mauve bg-mauve-soft rounded-control px-3 py-2">{error}</div>}
+          {done && <div className="text-body text-sage bg-sage-soft rounded-control px-3 py-2">{done}</div>}
           <Button variant="primary" icon={editingId ? Pencil : Plus} onClick={save}
             disabled={busy || !form.name.trim() || !form.start_date || (form.scope !== 'all' && !form.scope_values.length)}>
             {busy ? 'Saving…' : editingId ? 'Save changes' : 'Add company leave'}
@@ -148,23 +150,29 @@ export function CompanyLeaves() {
 
       <Card>
         <CardHeader title={`Company leave in ${year}`} subtitle={`${leaves.length} declared`} />
+        <Menu {...leaveMenu.menuProps} />
         <div className="px-5 pb-5 pt-3 max-h-[560px] overflow-y-auto flex flex-col gap-2">
           {loading && <div className="h-14 rounded-control bg-[var(--color-hairline)] animate-pulse" />}
-          {loadError && <div className="text-[13px] text-mauve py-6 text-center">{loadError}</div>}
+          {loadError && <div className="text-body text-mauve py-6 text-center">{loadError}</div>}
           {!loading && !loadError && !leaves.length && (
-            <div className="py-10 text-center text-[13px] text-ink-muted flex flex-col items-center gap-2">
+            <div className="py-10 text-center text-body text-ink-muted flex flex-col items-center gap-2">
               <Palmtree size={22} className="text-ink-muted" />No company leave declared this year
             </div>
           )}
           {leaves.map((lv) => (
-            <div key={lv.id} className="flex items-center gap-3 px-3 py-2.5 rounded-control border border-[var(--color-hairline)]">
+            <div key={lv.id}
+              onContextMenu={(event) => leaveMenu.openFor(event, [
+                { label: 'Edit company leave', icon: 'edit', onClick: () => startEdit(lv) },
+                { label: 'Remove company leave…', icon: 'trash', danger: true, disabled: busy, onClick: () => remove(lv) },
+              ])}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-control border border-[var(--color-hairline)]">
               <div className="w-[74px] shrink-0 text-center rounded-control bg-sage-soft text-sage py-1.5">
-                <div className="text-[12px] font-semibold leading-tight">{fmt(lv.start_date)}</div>
-                {String(lv.end_date) !== String(lv.start_date) && <div className="text-[10.5px] leading-tight">to {fmt(lv.end_date)}</div>}
+                <div className="text-caption font-semibold leading-tight">{fmt(lv.start_date)}</div>
+                {String(lv.end_date) !== String(lv.start_date) && <div className="text-caption leading-tight">to {fmt(lv.end_date)}</div>}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-[13.5px] font-medium text-ink truncate">{lv.name}{lv.paid === false && <span className="ml-2 text-[11px] text-mauve">unpaid</span>}</div>
-                <div className="text-[12px] text-ink-muted truncate">{scopeText(lv)}</div>
+                <div className="text-body font-medium text-ink truncate">{lv.name}{lv.paid === false && <span className="ml-2 text-caption text-mauve">unpaid</span>}</div>
+                <div className="text-caption text-ink-muted truncate">{scopeText(lv)}</div>
               </div>
               <button type="button" title="Edit" onClick={() => startEdit(lv)} className="w-7 h-7 flex items-center justify-center rounded-control text-ink-muted hover:bg-[var(--color-hairline)]"><Pencil size={13} /></button>
               <button type="button" title="Remove" onClick={() => remove(lv)} disabled={busy} className="w-7 h-7 flex items-center justify-center rounded-control text-ink-muted hover:bg-mauve-soft hover:text-mauve"><Trash2 size={13} /></button>
