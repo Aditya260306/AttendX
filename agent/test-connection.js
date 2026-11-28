@@ -41,13 +41,13 @@ async function testSupabase() {
 async function testMachine(machine) {
   console.log(`\n━━━ TEST: Machine "${machine.name}" (${machine.ip}:${machine.port}) ━━━`);
 
-  const zk = new ZKLib(machine.ip, machine.port, 5000, 4000, machine.commKey);
+  const zk = new ZKLib(machine.ip, machine.port, 5000, 5200);
 
   try {
     await zk.createSocket();
     console.log(`  ✅ TCP Connected!`);
   } catch (err) {
-    console.log(`  ❌ TCP Connection FAILED: ${err.message}`);
+    console.log(`  ❌ TCP Connection FAILED: ${err.message || err.err?.message || err}`);
     console.log(`  💡 Check: Is the machine powered on? Is ${machine.ip} reachable on your network?`);
     return false;
   }

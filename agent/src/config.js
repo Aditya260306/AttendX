@@ -24,7 +24,7 @@ for (let i = 1; i <= 10; i++) {
     name,
     ip,
     port: parseInt(process.env[`MACHINE_${i}_PORT`]) || 4370,
-    commKey: parseInt(process.env[`MACHINE_${i}_COMM_KEY`]) || 0,
+    commKey: parseInt(process.env[`MACHINE_${i}_COMM_KEY`]) || 1234,
     machineId: parseInt(process.env[`MACHINE_${i}_ID`]) || i,
   });
 }

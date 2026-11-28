@@ -1,305 +1,310 @@
-import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  Monitor, RefreshCw, Trash2, Info, Power, UserPlus, Download,
-  Users, ArrowRightLeft, X, ChevronRight, Clock, TimerReset,
-  Search, UserMinus, AlertCircle, CheckCircle2, Shield, Loader
-} from 'lucide-react';
-import { supabase } from '../lib/supabase';
-import { format } from 'date-fns';
+import { todayISO } from '../lib/format';
+import { useState, useMemo } from 'react';
+import { usePersistentState } from '../lib/usePersistentState';
+import { Search, Plus, Download, Trash2, RefreshCw, Upload } from 'lucide-react';
+import { Topbar } from '../components/layout/Topbar';
+import { Button } from '../components/ui/Button';
+import { Dropdown } from '../components/ui/Dropdown';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { DeviceGrid } from '../components/devices/DeviceGrid';
+import { DeviceFormModal } from '../components/devices/DeviceFormModal';
+import BackupUploadModal from '../components/devices/BackupUploadModal';
+import { api, CK, invalidate } from '../lib/api';
+import { useQuery } from '../lib/useQuery';
+import { toCSV, downloadCSV } from '../lib/csv';
 
-const fadeUp = (d = 0) => ({ initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { delay: d, duration: 0.3 } });
+const SORT_OPTIONS = [
+  { value: 'name', label: 'Name (A–Z)' },
+  { value: 'recent', label: 'Last seen (recent first)' },
+  { value: 'health', label: 'Health status' },
+];
+
+const HEALTH_RANK = { Active: 0, 'Recently Active': 1, 'Inactive (<24h)': 2, 'Offline (>24h)': 3, 'Never Connected': 4 };
+
+const EXPORT_COLUMNS = [
+  { label: 'machine_id', value: (d) => d.machine_id },
+  { label: 'name', value: (d) => d.name },
+  { label: 'ip_address', value: (d) => d.ip_address },
+  { label: 'port', value: (d) => d.port },
+  { label: 'device_group', value: (d) => d.device_group },
+  { label: 'model', value: (d) => d.model },
+  { label: 'health_status', value: (d) => d.health_status },
+  { label: 'status', value: (d) => (d.is_active ? 'active' : 'inactive') },
+];
 
 export default function Devices() {
-  const [devices, setDevices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [activeDevice, setActiveDevice] = useState(null);
-  const [deviceUsers, setDeviceUsers] = useState([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
-  const [search, setSearch] = useState('');
-  const [deviceActions, setDeviceActions] = useState({});
+  const [selected, setSelected] = useState(new Set());
 
-  // Modals
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [addForm, setAddForm] = useState({ enroll_number: '', name: '', privilege: 0 });
+  const [search, setSearch] = usePersistentState('devices:search', '');
+  const [group, setGroup] = usePersistentState('devices:group', '');
+  const [health, setHealth] = usePersistentState('devices:health', '');
+  const [sortBy, setSortBy] = usePersistentState('devices:sortBy', 'name');
 
-  // 1. Initial Fetch & Realtime Subscriptions
-  useEffect(() => {
-    fetchDevices();
+  const [formTarget, setFormTarget] = useState(undefined);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState(null);
 
-    const channel = supabase.channel('devices_page_realtime')
-      // Listen to devices table
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, () => {
-        fetchDevices();
-      })
-      // Listen to commands queue for UI Locking and Progress
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'device_commands' }, (payload) => {
-        const cmd = payload.new;
-        if (['pending', 'processing', 'acknowledged', 'streaming'].includes(cmd.status)) {
-          let label = cmd.status;
-          if (cmd.status === 'processing') label = 'Device Handling...';
-          if (cmd.status === 'acknowledged') label = 'Waiting for data...';
-          setDeviceActions(prev => ({ 
-            ...prev, 
-            [cmd.device_id]: { action: `${cmd.command_type} — ${label}`, progress: true } 
-          }));
-        } else {
-          setDeviceActions(prev => ({ 
-            ...prev, 
-            [cmd.device_id]: { action: `${cmd.command_type} — ${cmd.status}`, progress: false } 
-          }));
-          setTimeout(() => {
-            setDeviceActions(prev => {
-              const next = { ...prev };
-              delete next[cmd.device_id];
-              return next;
-            });
-          }, 4000);
-        }
-      })
-      .subscribe();
+  // Cached queries
+  const { data: devRaw, loading: devLoading, refetch: refetchDev } = useQuery(CK.devices, () => api.getDevices(), { ttl: 5 * 60_000 });
+  const { data: healthRaw, loading: healthLoading, refetch: refetchHealth } = useQuery(CK.deviceHealth, () => api.getDeviceHealth(), { ttl: 45_000 });
 
-    return () => supabase.removeChannel(channel);
-  }, []);
+  const loading = devLoading || healthLoading;
+  
+  const devices = useMemo(() => {
+    const dList = devRaw?.data ?? devRaw ?? [];
+    const hList = healthRaw?.data ?? healthRaw ?? [];
+    const healthMap = Object.fromEntries(hList.map((h) => [h.id, h]));
+    return dList.map((d) => ({
+      ...d,
+      health_status: healthMap[d.id]?.health_status || 'Never Connected',
+    }));
+  }, [devRaw, healthRaw]);
 
-  // 2. Fetch Users Realtime
-  useEffect(() => {
-    if (!activeDevice) return;
-    fetchDeviceUsers(activeDevice);
+  const reload = () => { refetchDev(); refetchHealth(); };
 
-    const channel = supabase.channel(`users_realtime_${activeDevice}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'device_users', filter: `device_id=eq.${activeDevice}` }, () => {
-        fetchDeviceUsers(activeDevice);
-      })
-      .subscribe();
-
-    return () => supabase.removeChannel(channel);
-  }, [activeDevice]);
-
-  async function fetchDevices() {
-    const { data } = await supabase.from('devices').select('*').order('id');
-    setDevices(data || []);
-    setLoading(false);
-  }
-
-  async function fetchDeviceUsers(deviceId) {
-    setLoadingUsers(true);
-    const { data } = await supabase.from('device_users').select('*').eq('device_id', deviceId).order('enroll_number');
-    setDeviceUsers(data || []);
-    setLoadingUsers(false);
-  }
-
-  // 3. Fire-and-Forget Commands (Backend handles the rest)
-  async function dispatchCommand(deviceId, type, payload = {}) {
-    const { error } = await supabase.from('device_commands').insert({
-      device_id: deviceId,
-      command_type: type,
-      payload: payload
-    });
-    if (error) {
-      if (error.code === '23505') {
-        alert('A command of this type is already active on this device.');
-      } else {
-        alert('Failed to dispatch command: ' + error.message);
-      }
-    }
-  }
-
-  async function handleAddUser() {
-    if (!activeDevice || !addForm.enroll_number || !addForm.name) return;
-    await dispatchCommand(activeDevice, 'add_user', {
-      enroll_number: parseInt(addForm.enroll_number),
-      name: addForm.name,
-      privilege: parseInt(addForm.privilege),
-      cardNumber: 0
-    });
-    setShowAddModal(false);
-    setAddForm({ enroll_number: '', name: '', privilege: 0 });
-  }
-
-  async function handleDeleteUser(user) {
-    if (!confirm(`Remove user #${user.enroll_number} from this device?`)) return;
-    await dispatchCommand(activeDevice, 'delete_user', { enroll_number: user.enroll_number });
-  }
-
-  const deviceById = (id) => devices.find(d => d.id === id);
-  const activeDeviceData = activeDevice ? deviceById(activeDevice) : null;
-  const filteredUsers = deviceUsers.filter(u =>
-    !search || u.name?.toLowerCase().includes(search.toLowerCase()) || String(u.enroll_number).includes(search)
+  const groups = useMemo(
+    () => [...new Set(devices.map((d) => d.device_group).filter(Boolean))].sort(),
+    [devices]
   );
 
-  const PRIV_LABELS = { 0: 'User', 7: 'Manager', 14: 'Enroller', 15: 'Admin' };
+  const filteredSorted = useMemo(() => {
+    let list = devices.filter((d) => {
+      if (search && !d.name.toLowerCase().includes(search.toLowerCase())) return false;
+      if (group && d.device_group !== group) return false;
+      if (health && d.health_status !== health) return false;
+      return true;
+    });
+
+    if (sortBy === 'name') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortBy === 'recent')
+      list = [...list].sort((a, b) => new Date(b.last_seen || 0) - new Date(a.last_seen || 0));
+    else if (sortBy === 'health')
+      list = [...list].sort((a, b) => HEALTH_RANK[a.health_status] - HEALTH_RANK[b.health_status]);
+
+    return list;
+  }, [devices, search, group, health, sortBy]);
+
+  const toggleSelect = (id) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+
+  const handleSync = async (device) => {
+    try {
+      await api.queueCommand(device.id, { command_type: 'sync_attendance', priority: 5 });
+    } finally {
+      reload();
+    }
+  };
+
+  const handleRestart = (device) => setConfirmTarget({ type: 'restart', device });
+
+  const confirmRestart = async () => {
+    setWorking(true);
+    try {
+      await api.queueCommand(confirmTarget.device.id, { command_type: 'restart', priority: 8 });
+      setConfirmTarget(null);
+    } finally {
+      setWorking(false);
+      reload();
+    }
+  };
+
+  const handleToggleActive = async (device) => {
+    await api.updateDevice(device.id, { is_active: !device.is_active });
+    invalidate.devices();
+    reload();
+  };
+
+  const handleDelete = async (device) => {
+    setWorking(true);
+    try {
+      await api.deleteDevice(device.id);
+      invalidate.devices();
+      reload();
+      setConfirmTarget(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    setWorking(true);
+    try {
+      await Promise.allSettled([...selected].map((id) => api.deleteDevice(id)));
+      setSelected(new Set());
+      invalidate.devices();
+      reload();
+      setConfirmTarget(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleBulkSync = async () => {
+    setWorking(true);
+    try {
+      await Promise.allSettled(
+        [...selected].map((id) => api.queueCommand(id, { command_type: 'sync_attendance', priority: 5 }))
+      );
+      setSelected(new Set());
+      invalidate.devices();
+      reload();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleExportAll = () => {
+    downloadCSV(`devices-${todayISO()}.csv`, toCSV(filteredSorted, EXPORT_COLUMNS));
+  };
 
   return (
     <>
-      <div className="page-header"><div className="page-header-inner">
-        <div><h2 className="page-title">Machines</h2><p className="page-subtitle">{devices.length} devices configured</p></div>
-        <motion.button className="btn btn-secondary" onClick={fetchDevices} whileTap={{ scale: 0.96 }}><RefreshCw size={13} /> Refresh</motion.button>
-      </div></div>
-      <div className="page-body">
-        {/* Device Cards */}
-        <motion.div className="device-cards" {...fadeUp()}>
-          {loading ? [1, 2].map(i => <div key={i} className="skeleton" style={{ height: 180, borderRadius: 10 }} />)
-          : devices.map((d, i) => (
-            <motion.div key={d.id} className={`device-card ${d.status === 'connected' ? 'connected' : 'disconnected'}`}
-              initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}>
+      <Topbar title="Devices" subtitle={`${devices.length} registered`} onRefresh={reload} refreshing={loading} />
 
-              {/* Header */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
-                <div>
-                  <div className="device-name"><Monitor size={15} />{d.name}</div>
-                  <div className="device-ip">{d.ip_address}:{d.port}</div>
-                </div>
-                <span className={`badge ${d.status === 'connected' ? 'green' : 'red'}`}><span className="badge-dot" />{d.status}</span>
-              </div>
+      <div className="flex-1 overflow-y-auto p-7">
+        <div>
+          <div className="flex items-center gap-2.5 mb-5 flex-wrap">
+            <div className="flex items-center gap-2 h-10 px-3.5 rounded-control border border-[var(--color-hairline-strong)] w-56">
+              <Search size={14} strokeWidth={1.75} className="text-ink-muted shrink-0" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search devices…"
+                className="bg-transparent text-[13.5px] text-ink placeholder:text-ink-muted focus:outline-none w-full"
+              />
+            </div>
 
-              {/* Meta */}
-              <div className="device-meta">
-                <div className="meta-item"><span className="meta-label">Model</span><span className="meta-value">{d.model_name || 'K30 Pro'}</span></div>
-                <div className="meta-item"><span className="meta-label">Machine ID</span><span className="meta-value">{d.machine_id}</span></div>
-                <div className="meta-item"><span className="meta-label">Last Seen</span><span className="meta-value">{d.last_seen ? format(new Date(d.last_seen), 'dd MMM, HH:mm') : '—'}</span></div>
-                <div className="meta-item"><span className="meta-label">Last Sync</span><span className="meta-value">{d.last_sync ? format(new Date(d.last_sync), 'dd MMM, HH:mm') : '—'}</span></div>
-              </div>
+            <Dropdown
+              value={group}
+              onChange={setGroup}
+              className="w-40"
+              options={[{ value: '', label: 'All groups' }, ...groups.map((g) => ({ value: g, label: g }))]}
+            />
 
-              {/* Progress bar */}
-              <AnimatePresence>
-                {deviceActions[d.id] && (
-                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-                    style={{ marginTop: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.74rem', fontWeight: 600, color: deviceActions[d.id].progress ? 'var(--accent)' : 'var(--green)', marginBottom: 4 }}>
-                      {deviceActions[d.id].progress ? <Loader size={12} className="spin" /> : <CheckCircle2 size={12} />}
-                      {deviceActions[d.id].action}
-                    </div>
-                    {deviceActions[d.id].progress && (
-                      <div style={{ height: 3, background: 'var(--border-light)', borderRadius: 2, overflow: 'hidden' }}>
-                        <motion.div
-                          style={{ height: '100%', background: 'var(--accent)', borderRadius: 2 }}
-                          initial={{ width: '0%' }}
-                          animate={{ width: '90%' }}
-                          transition={{ duration: 25, ease: 'linear' }}
-                        />
-                      </div>
-                    )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+            <Dropdown
+              value={health}
+              onChange={setHealth}
+              className="w-44"
+              options={[
+                { value: '', label: 'Any health' },
+                { value: 'Active', label: 'Active' },
+                { value: 'Recently Active', label: 'Recently Active' },
+                { value: 'Inactive (<24h)', label: 'Inactive (<24h)' },
+                { value: 'Offline (>24h)', label: 'Offline (>24h)' },
+                { value: 'Never Connected', label: 'Never Connected' },
+              ]}
+            />
 
-              {/* Actions */}
-              <div className="divider" />
-              <div className="btn-group">
-                <motion.button className="btn btn-xs btn-secondary" whileTap={{ scale: 0.95 }}
-                  onClick={() => dispatchCommand(d.id, 'sync_attendance')}
-                  disabled={!!deviceActions[d.id]?.progress}>
-                  <Download size={11} />Sync Logs
-                </motion.button>
-                <motion.button className="btn btn-xs btn-primary" whileTap={{ scale: 0.95 }}
-                  onClick={() => { setActiveDevice(d.id); dispatchCommand(d.id, 'sync_users'); }}
-                  disabled={!!deviceActions[d.id]?.progress}>
-                  <Users size={11} />Reconcile Device
-                </motion.button>
-                <motion.button className="btn btn-xs btn-secondary" whileTap={{ scale: 0.95 }}
-                  onClick={() => dispatchCommand(d.id, 'sync_time')}
-                  disabled={!!deviceActions[d.id]?.progress}>
-                  <TimerReset size={11} />Time
-                </motion.button>
-                <motion.button className="btn btn-xs btn-danger" whileTap={{ scale: 0.95 }}
-                  onClick={() => { if (confirm('Restart this device?')) dispatchCommand(d.id, 'restart'); }}
-                  disabled={!!deviceActions[d.id]?.progress}>
-                  <Power size={11} />Restart
-                </motion.button>
-              </div>
-            </motion.div>
-          ))}
-        </motion.div>
+            <Dropdown value={sortBy} onChange={setSortBy} className="w-52" options={SORT_OPTIONS} />
 
-        {/* Device Users Panel */}
-        <AnimatePresence>
-          {activeDevice && (
-            <motion.div className="card" style={{ marginBottom: 16 }}
-              initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.25 }}>
-              <div className="card-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Users size={15} />
-                  <h3 className="card-title">Users on {activeDeviceData?.name || 'Device'}</h3>
-                  <span className="badge gray">{deviceUsers.length}</span>
-                </div>
-                <div className="btn-group">
-                  <motion.button className="btn btn-sm btn-primary" whileTap={{ scale: 0.96 }}
-                    onClick={() => { setAddForm({ enroll_number: '', name: '', privilege: 0 }); setShowAddModal(true); }}>
-                    <UserPlus size={13} /> Add User
-                  </motion.button>
-                  <button className="btn btn-sm btn-secondary btn-icon" onClick={() => { setActiveDevice(null); setDeviceUsers([]); }}><X size={14} /></button>
-                </div>
-              </div>
-              <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border-light)' }}>
-                <div className="search-wrap" style={{ maxWidth: 280 }}>
-                  <Search size={14} className="search-icon" />
-                  <input className="input" placeholder="Search users..." value={search} onChange={e => setSearch(e.target.value)} />
-                </div>
-              </div>
-              {loadingUsers ? (
-                <div className="card-body">{[...Array(3)].map((_, i) => <div key={i} className="skeleton" style={{ height: 44, marginBottom: 6 }} />)}</div>
-              ) : deviceUsers.length === 0 ? (
-                <div className="empty-state"><Users className="icon" /><p className="message">No users on this device.</p></div>
-              ) : filteredUsers.length === 0 ? (
-                <div className="empty-state"><Search className="icon" /><p className="message">No users match this search.</p></div>
-              ) : (
-                <div>{filteredUsers.map((u, i) => (
-                  <motion.div key={u.id || u.enroll_number} className="user-row"
-                    initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.03 }}>
-                    <div className="user-info">
-                      <div className="user-avatar">{u.name?.charAt(0)?.toUpperCase() || '#'}</div>
-                      <div>
-                        <div className="user-name">{u.name}</div>
-                        <div className="user-id">Enroll: {u.enroll_number} | Slot: {u.device_uid} | {PRIV_LABELS[u.privilege] || u.privilege}</div>
-                      </div>
-                    </div>
-                    <div className="btn-group">
-                      <motion.button className="btn btn-xs btn-danger" whileTap={{ scale: 0.95 }}
-                        onClick={() => handleDeleteUser(u)}>
-                        <UserMinus size={11} /> Remove
-                      </motion.button>
-                    </div>
-                  </motion.div>
-                ))}</div>
-              )}
-            </motion.div>
+            <div className="ml-auto flex items-center gap-2">
+              <Button variant="secondary" icon={Upload} onClick={() => setShowBackupModal(true)}>
+                Upload Backup (.dat)
+              </Button>
+              <Button variant="secondary" icon={Download} onClick={handleExportAll}>
+                Export
+              </Button>
+              <Button variant="primary" icon={Plus} onClick={() => setFormTarget(null)}>
+                Add device
+              </Button>
+            </div>
+          </div>
+
+          {selected.size > 0 && (
+            <div
+              className="flex items-center gap-3 mb-4 px-4 py-2.5 rounded-control bg-sage-soft">
+              <span className="text-[13px] font-medium text-sage">{selected.size} selected</span>
+              <button
+                onClick={handleBulkSync}
+                disabled={working}
+                className="text-[12.5px] font-medium text-ink hover:text-sage transition-colors flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw size={13} strokeWidth={2} /> Sync selected
+              </button>
+              <button
+                onClick={() => setConfirmTarget({ type: 'bulk-delete' })}
+                className="text-[12.5px] font-medium text-mauve hover:opacity-75 transition-opacity flex items-center gap-1.5"
+              >
+                <Trash2 size={13} strokeWidth={2} /> Delete selected
+              </button>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="ml-auto text-[12.5px] text-ink-muted hover:text-ink transition-colors"
+              >
+                Clear
+              </button>
+            </div>
           )}
-        </AnimatePresence>
+
+          {error && (
+            <div className="mb-4 px-4 py-3 rounded-control bg-mauve-soft text-[13px] text-mauve">{error}</div>
+          )}
+
+          <DeviceGrid
+            devices={filteredSorted}
+            loading={loading}
+            selected={selected}
+            onToggleSelect={toggleSelect}
+            onEdit={(device) => setFormTarget(device)}
+            onToggleActive={handleToggleActive}
+            onDelete={(device) => setConfirmTarget({ type: 'delete', device })}
+            onSync={handleSync}
+            onRestart={handleRestart}
+          />
+        </div>
       </div>
 
-      {/* Add User Modal */}
-      <AnimatePresence>
-        {showAddModal && (
-          <motion.div className="modal-overlay" onClick={() => setShowAddModal(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.div className="modal" onClick={e => e.stopPropagation()} initial={{ opacity: 0, scale: 0.95, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 10 }} transition={{ duration: 0.2 }}>
-              <div className="modal-header">
-                <h3 className="modal-title">Add User</h3>
-                <button className="btn btn-icon btn-secondary" onClick={() => setShowAddModal(false)}><X size={14} /></button>
-              </div>
-              <div className="modal-body">
-                <div className="input-group"><label>Enroll Number</label><input className="input" type="number" placeholder="e.g. 103" value={addForm.enroll_number} onChange={e => setAddForm({ ...addForm, enroll_number: e.target.value })} /></div>
-                <div className="input-group"><label>Full Name</label><input className="input" placeholder="e.g. Rahul Sharma" value={addForm.name} onChange={e => setAddForm({ ...addForm, name: e.target.value })} /></div>
-                <div className="input-group"><label>Privilege</label>
-                  <select className="input select" value={addForm.privilege} onChange={e => setAddForm({ ...addForm, privilege: parseInt(e.target.value) })}>
-                    <option value={0}>User</option>
-                    <option value={7}>Manager</option>
-                    <option value={14}>Enroller</option>
-                    <option value={15}>Admin</option>
-                  </select>
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button className="btn btn-secondary" onClick={() => setShowAddModal(false)}>Cancel</button>
-                <motion.button className="btn btn-primary" whileTap={{ scale: 0.96 }} onClick={handleAddUser}
-                  disabled={!addForm.enroll_number || !addForm.name}>
-                  <UserPlus size={13} />Add to Device
-                </motion.button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <DeviceFormModal
+        open={formTarget !== undefined}
+        onClose={() => setFormTarget(undefined)}
+        device={formTarget}
+        onSaved={() => { invalidate.devices(); reload(); }}
+      />
+
+      <BackupUploadModal
+        isOpen={showBackupModal}
+        onClose={() => setShowBackupModal(false)}
+        devices={devices}
+        onSuccess={() => { reload(); }}
+      />
+
+      <ConfirmDialog
+        open={confirmTarget?.type === 'restart'}
+        onClose={() => setConfirmTarget(null)}
+        title="Restart device?"
+        message={`This will queue a restart command for ${confirmTarget?.device?.name}. The device will briefly go offline once it picks up the command.`}
+        confirmLabel="Restart"
+        danger
+        loading={working}
+        onConfirm={confirmRestart}
+      />
+
+      <ConfirmDialog
+        open={confirmTarget?.type === 'delete' || confirmTarget?.type === 'bulk-delete'}
+        onClose={() => setConfirmTarget(null)}
+        title={confirmTarget?.type === 'bulk-delete' ? 'Delete selected devices?' : 'Delete device?'}
+        message={
+          confirmTarget?.type === 'bulk-delete'
+            ? `This will remove ${selected.size} device${selected.size === 1 ? '' : 's'}. This can be reversed by a database admin, but not from this screen.`
+            : `This will remove ${confirmTarget?.device?.name}. This can be reversed by a database admin, but not from this screen.`
+        }
+        confirmLabel="Delete"
+        danger
+        loading={working}
+        onConfirm={() => (confirmTarget?.type === 'bulk-delete' ? handleBulkDelete() : handleDelete(confirmTarget.device))}
+      />
     </>
   );
 }

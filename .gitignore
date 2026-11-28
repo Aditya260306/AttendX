@@ -7,7 +7,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
+*node_modules
 dist
 dist-ssr
 *.local
@@ -24,7 +24,15 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.env
+*.env
 .env.local
 web/.env
 machines/.env
+
+*.dat
+*.txt
+
+# Secrets — never commit real keys (use the .env.example files as templates)
+.env
+**/.env
+!**/.env.example

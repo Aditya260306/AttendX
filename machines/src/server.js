@@ -1,49 +1,94 @@
-require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-
-const admsRoutes = require('./routes/adms.routes');
+const setupRoutes = require('./routes');
 
 const app = express();
-const PORT = process.env.PORT || 8080;
+const PORT = process.env.PORT || 1300;
 
-// Trust proxies to get real client IP and prevent IP spoofing
-app.set('trust proxy', true);
-
+// ============================================================================
 // Middleware
-app.use(cors());
-// ZKTeco sends raw text payloads, so we need a text parser for all routes
-app.use(express.text({ type: '*/*' }));
-app.use(express.urlencoded({ extended: true }));
+// ============================================================================
+
+// Parse JSON
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
-// Request Logger
+// CORS
+app.use(cors({
+  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  credentials: true,
+  exposedHeaders: ['Content-Disposition', 'X-Punch-Count']
+}));
+
+// Request logging
 app.use((req, res, next) => {
-    if (!req.originalUrl.includes('getrequest')) {
-        console.log(`[NETWORK] ${new Date().toISOString()} | ${req.method} ${req.originalUrl} | IP: ${req.ip}`);
-    }
-    next();
+  // Silence the noisy ADMS ping requests from the physical machine
+  if (req.path.startsWith('/iclock')) {
+    // Optionally return 200 early to make the machine stop retrying aggressively
+    // return res.status(200).send('OK'); 
+    return next();
+  }
+
+  const start = Date.now();
+  res.on('finish', () => {
+    const duration = Date.now() - start;
+    console.log(`${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+  });
+  next();
 });
 
-const { startWorker } = require('./workers/queue.worker');
-
+// ============================================================================
 // Routes
-app.use('/iclock', admsRoutes);
+// ============================================================================
 
-// Start Queue Worker
-startWorker();
+setupRoutes(app);
 
-// Global Error Handler
-app.use((err, req, res, next) => {
-    console.error(`[EXPRESS ERROR] ${err.message}`);
-    if (!res.headersSent) {
-        res.status(400).send('Bad Request');
-    }
+// ============================================================================
+// Server Start
+// ============================================================================
+
+const server = app.listen(PORT, () => {
+  console.log('');
+  console.log('╔══════════════════════════════════════════════════╗');
+  console.log('║    AttendX Backend API Server                    ║');
+  console.log('║    Running on http://localhost:' + PORT.toString().padEnd(6, ' ') + '║');
+  console.log('╚══════════════════════════════════════════════════╝');
+  console.log('');
+  console.log('Available endpoints:');
+  console.log('  GET  /health                    - Health check');
+  console.log('  GET  /api/devices               - List all devices');
+  console.log('  POST /api/devices               - Create device');
+  console.log('  GET  /api/employees             - List all employees');
+  console.log('  POST /api/employees             - Create employee');
+  console.log('  GET  /api/attendance/daily      - Daily attendance roster');
+  console.log('  GET  /api/payroll               - Monthly payroll');
+  console.log('  POST /api/payroll/compute       - Compute payroll');
+  console.log('  GET  /api/settings/attendance-rules - Attendance rules');
+  console.log('  GET  /api/reports/device-health - Device health status');
+  console.log('');
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-    console.log('\n===========================================');
-    console.log(`🚀 AttendX Machines Server running on Port ${PORT}`);
-    console.log('🛡️  Enterprise Mode Active (Fail-Safe Queues)');
-    console.log('===========================================');
+// Graceful shutdown
+process.on('SIGTERM', () => {
+  console.log('SIGTERM signal received: closing HTTP server');
+  server.close(() => {
+    console.log('HTTP server closed');
+    process.exit(0);
+  });
 });
+
+process.on('SIGINT', () => {
+  console.log('SIGINT signal received: closing HTTP server');
+  server.close(() => {
+    console.log('HTTP server closed');
+    process.exit(0);
+  });
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
+  process.exit(1);
+});
+
+module.exports = app;

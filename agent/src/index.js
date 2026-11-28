@@ -11,6 +11,7 @@ const {
   insertRealtimePunch,
   ensureDeviceRecord,
   computeDailyAttendance,
+  supabase,
 } = require('./sync-service');
 const { processCommands } = require('./command-processor');
 const cron = require('node-cron');
@@ -37,8 +38,14 @@ async function init() {
   // (ensureDeviceRecord now always resets status on startup — stale 'connected'
   //  from a crashed agent is never shown to the dashboard)
   for (const machine of config.machines) {
-    const dbId = await ensureDeviceRecord(machine);
-    if (dbId) deviceMap.set(machine.machineId, dbId);
+    try {
+      const dbId = await ensureDeviceRecord(machine);
+      if (dbId) deviceMap.set(machine.machineId, dbId);
+    } catch (err) {
+      // A single machine's transient failure (e.g. a momentary network blip
+      // talking to Supabase) must not take down sync for every other device.
+      logger.error(`Skipping ${machine.name} this cycle — ensureDeviceRecord failed: ${err.message}`);
+    }
   }
 
   logger.info(`Agent ID: ${config.agentId}`);
@@ -47,54 +54,53 @@ async function init() {
 
   // ── Initial boot sequence ─────────────────────────────────────────────────
   // 1. Connect to all devices
-  await connectAllDevices();
+  // await connectAllDevices(); - Removed: ensureConnected does this lazily
 
   // 2. Startup catch-up: pull only punches we missed since last_sync
   //    (safe — uses incremental, not wipe-and-reload)
+  // Commands left 'processing' by a previous crash/restart will never finish — fail them visibly.
+  try {
+    const { error: resetErr } = await supabase.from('device_commands')
+      .update({ status: 'failed', result: 'Interrupted: agent restarted while this command was running. Please retry.' })
+      .eq('status', 'processing');
+    if (resetErr) logger.error(`Could not reset interrupted commands: ${resetErr.message}`);
+  } catch (err) { logger.error(`Could not reset interrupted commands: ${err.message}`); }
+
   await startupCatchupSync();
 
   // 3. Initial user sync (once on boot, not on a timer)
-  await syncUsersAllDevices();
+  // await syncUsersAllDevices();
 
   // 4. Start real-time punch listeners
-  await startRealTimeListeners();
+  // await safeStartRealTimeListeners(); - Reverted to manual/cron fetch only
 
   // ── Scheduled Tasks ───────────────────────────────────────────────────────
 
   // A. Incremental attendance catch-up every 5 minutes
   //    (safety net — handles punches missed during brief listener outages)
-  let catchingUp = false;
-  setInterval(async () => {
-    if (catchingUp) return;
-    catchingUp = true;
-    try {
-      await incrementalCatchupSync();
-    } catch (err) {
+  const runHardwareTask = require('./task-guard')();
+  setInterval(() => {
+    runHardwareTask(incrementalCatchupSync).catch(err => {
       logger.error(`Incremental catch-up error: ${err.message}`);
-    } finally {
-      catchingUp = false;
-    }
+    });
   }, 5 * 60 * 1000); // every 5 minutes
 
   // B. Connection health check + real-time listener re-attach every 3 minutes
-  //    (zk-manager.startRealTimeListener now always tears down stale listeners
-  //     and attaches fresh ones — this replaces the old broken skip-if-present logic)
-  cron.schedule('*/3 * * * *', async () => {
-    await connectAllDevices();
-    await startRealTimeListeners(); // safe to call — always replaces stale listener
-  });
+  // cron.schedule('*/3 * * * *', async () => {
+  //   await safeStartRealTimeListeners(); 
+  // });
 
   // C. Nightly user sync at 2:00 AM
-  cron.schedule('0 2 * * *', async () => {
-    logger.sync('--- Nightly user sync ---');
-    await syncUsersAllDevices();
-  });
+  // cron.schedule('0 2 * * *', async () => {
+  //   logger.sync('--- Nightly user sync ---');
+  //   await syncUsersAllDevices();
+  // });
 
   // D. Final daily attendance computation at 1:30 AM for yesterday's data
   cron.schedule('30 1 * * *', async () => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const dateStr = yesterday.toISOString().slice(0, 10);
+    const dateStr = require('./sync-service').toLocalISOString(yesterday).slice(0, 10);
     logger.sync(`--- Computing final daily attendance for ${dateStr} ---`);
     await computeDailyAttendance(dateStr);
   });
@@ -102,7 +108,7 @@ async function init() {
   // E. Poll command queue every N seconds
   setInterval(async () => {
     try {
-      await processCommands(zkManager);
+      await runHardwareTask(() => processCommands(zkManager));
     } catch (err) {
       logger.error(`Command poll error: ${err.message}`);
     }
@@ -118,9 +124,14 @@ async function init() {
   }, config.sync.heartbeatSeconds * 1000);
 
   // Send initial heartbeat
-  await sendHeartbeat(config.agentId, zkManager.getStatuses());
+  try {
+    await sendHeartbeat(config.agentId, zkManager.getStatuses());
+    logger.success('Initial heartbeat sent');
+  } catch (err) {
+    logger.warn(`Initial heartbeat failed: ${err.message} (will retry every ${config.sync.heartbeatSeconds}s)`);
+  }
 
-  logger.success('Agent is running. Real-time listeners active. Press Ctrl+C to stop.');
+  logger.success('Agent is running. Scheduled polling active. Press Ctrl+C to stop.');
 }
 
 // ─── Device connection management ─────────────────────────────────────────
@@ -143,6 +154,21 @@ async function connectAllDevices() {
 // Note: zk-manager.startRealTimeListener() now handles teardown+reattach
 // internally. Calling it every 3 minutes is safe and guarantees freshness.
 
+let listenerStarting = false;
+
+async function safeStartRealTimeListeners() {
+  if (listenerStarting) {
+    logger.info('Real-time listener start already in progress, skipping');
+    return;
+  }
+  listenerStarting = true;
+  try {
+    await startRealTimeListeners();
+  } finally {
+    listenerStarting = false;
+  }
+}
+
 async function startRealTimeListeners() {
   for (const machine of config.machines) {
     const dbId = deviceMap.get(machine.machineId);
@@ -157,6 +183,9 @@ async function startRealTimeListeners() {
 
           // Insert punch (triggers debounced computeDailyAttendance internally)
           await insertRealtimePunch(deviceDbId, enrollNumber, timestamp);
+
+          // Update device status to 'connected' since we just received a punch
+          await updateDeviceStatus(deviceDbId, 'connected');
 
           // Log to sync_history for audit trail
           await logSync(
@@ -183,17 +212,19 @@ async function startRealTimeListeners() {
  */
 async function startupCatchupSync() {
   for (const machine of config.machines) {
-    const dbId = deviceMap.get(machine.machineId);
+    const dbId = await resolveDeviceId(machine);
     if (!dbId) continue;
     try {
       const count = await syncAttendanceIncremental(zkManager, machine.machineId, dbId);
       if (count > 0) {
-        await updateDeviceStatus(dbId, 'connected', true);
+        await updateDeviceStatus(dbId, 'connected');
         await logSync(dbId, machine.name, 'startup_catchup', count, 'success',
           `Caught up ${count} punch(es) missed while agent was offline`);
       }
     } catch (err) {
       logger.error(`Startup catch-up failed for ${machine.name}: ${err.message}`);
+    } finally {
+      await zkManager.disconnect(machine.machineId);
     }
   }
 }
@@ -202,14 +233,30 @@ async function startupCatchupSync() {
  * 5-minute incremental catch-up: only new punches since last_sync.
  * Much lighter than the old 30s full sync.
  */
+// Devices whose DB record couldn't be created at boot (e.g. no internet yet) are retried each cycle.
+async function resolveDeviceId(machine) {
+  if (deviceMap.has(machine.machineId)) return deviceMap.get(machine.machineId);
+  try {
+    const dbId = await ensureDeviceRecord(machine);
+    if (dbId) deviceMap.set(machine.machineId, dbId);
+    return dbId;
+  } catch (err) {
+    logger.error(`Still can't register ${machine.name}: ${err.message}`);
+    return null;
+  }
+}
+
 async function incrementalCatchupSync() {
   for (const machine of config.machines) {
-    const dbId = deviceMap.get(machine.machineId);
+    const dbId = await resolveDeviceId(machine);
     if (!dbId) continue;
     try {
       await syncAttendanceIncremental(zkManager, machine.machineId, dbId);
     } catch (err) {
       logger.error(`Incremental sync failed for ${machine.name}: ${err.message}`);
+      await updateDeviceStatus(dbId, 'disconnected');
+    } finally {
+      await zkManager.disconnect(machine.machineId);
     }
   }
 }
@@ -228,6 +275,8 @@ async function syncUsersAllDevices() {
     } catch (err) {
       logger.error(`User sync failed for ${machine.name}: ${err.message}`);
       await logSync(dbId, machine.name, 'sync_users', 0, 'error', err.message);
+    } finally {
+      await zkManager.disconnect(machine.machineId);
     }
   }
 }
@@ -249,9 +298,13 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
+// After an uncaught exception the process state is unknown: log it and exit so the
+// Windows service restarts a clean agent.
 process.on('uncaughtException', (err) => {
-  logger.error(`Uncaught exception: ${err.message}`);
+  logger.error(`Uncaught exception (restarting): ${err.stack || err.message}`);
+  setTimeout(() => process.exit(1), 500);
 });
+process.on('SIGTERM', () => process.emit('SIGINT'));
 
 process.on('unhandledRejection', (err) => {
   logger.error(`Unhandled rejection: ${err}`);
